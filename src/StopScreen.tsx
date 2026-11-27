@@ -23,6 +23,7 @@ import { CupSeasonLines, CupTrophyShow, DomesticSummaryCard, seasonTrophies } fr
 import TrophyImg from './TrophyImg'
 import NoticePlayer from './NoticePlayer'
 import { BalonDeOroGala } from './BalonDeOroCard'
+import BalonRaceCard from './BalonRaceCard'
 import MiniBoard from './MiniBoard'
 import ActionBar from './ActionBar'
 import ErrorBoundary from './ErrorBoundary'
@@ -212,6 +213,13 @@ export default function StopScreen({ club, game, onAnswer, onContinue, onTactic,
       {!event && !isClosing && !game.finished && (
         <ErrorBoundary name="la pizarra" fallback={null}>
           <MiniBoard club={club} league={game.league} onOpenTable={() => onGoTo?.('tabla')} />
+        </ErrorBoundary>
+      )}
+
+      {/* El top 10 de candidatos al Balón de Oro, desde la primera parada (verano) y a mitad de temporada (invierno) */}
+      {!event && !game.finished && (base.id === 'verano' || base.id === 'invierno') && (
+        <ErrorBoundary name="la carrera por el Balón de Oro" fallback={null}>
+          <BalonRaceCard game={game} club={club} />
         </ErrorBoundary>
       )}
 

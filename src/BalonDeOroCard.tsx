@@ -5,10 +5,11 @@ import type { GameState, SeasonRecord } from './game'
 import { BALON, POS_LABEL, TITLE_LABEL, balonWinner, computeBalonDeOro } from './balonDeOro'
 import type { BalonEntry, BalonRecord } from './balonDeOro'
 import TrophyImg from './TrophyImg'
+import { flagOf, leagueNameOf } from './BalonRaceCard'
 
 /* ==========================================================================
    Lifetime Balón de Oro en pantalla:
-   - BalonDeOroGala: la entrega, en la parada "Gala de premios" (solo el ganador y el podio)
+   - BalonDeOroGala: la entrega, en la parada "Gala de premios" (el ganador y el top 10 de las cinco ligas)
    - BalonDeOroHistory: el historial de ganadores y el desglose de puntos, en Estadísticas y premios
    ========================================================================== */
 
@@ -22,6 +23,9 @@ function Hero({ entry, clubName, season }: { entry: BalonEntry; clubName: string
         <span className="bo-kicker">Ganador · Temporada {season}</span>
         <strong className="bo-winner">{entry.name}</strong>
         <span className="bo-sub">
+          <span className="bo-flag" title={leagueNameOf(entry)}>
+            {flagOf(entry)}
+          </span>{' '}
           {POS_LABEL[entry.pos]} · {clubOf(entry, clubName)}
         </span>
         <span className="bo-stats">
@@ -43,12 +47,13 @@ export function BalonDeOroGala({ game, club }: { game: GameState; club: Club }) 
         domestic: game.domestic,
         season: game.season,
         seed: game.seed,
+        leagueId: game.leagueId,
       }),
-    [game.league, game.champions, game.domestic, game.season, game.seed],
+    [game.league, game.champions, game.domestic, game.season, game.seed, game.leagueId],
   )
   const winner = balonWinner(record)
   if (!record || !winner) return null
-  const podium = record.top.slice(1, 3)
+  const podium = record.top.slice(1) // del 2.º al 10.º
   return (
     <div className="card bo-card">
       <h2>{BALON.name}</h2>
@@ -62,6 +67,9 @@ export function BalonDeOroGala({ game, club }: { game: GameState; club: Club }) 
               <span className="bo-who">
                 <strong>{e.name}</strong>
                 <em>
+                  <span className="bo-flag" title={leagueNameOf(e)}>
+                    {flagOf(e)}
+                  </span>{' '}
                   {POS_LABEL[e.pos]} · {clubOf(e, club.name)}
                 </em>
               </span>
@@ -71,7 +79,7 @@ export function BalonDeOroGala({ game, club }: { game: GameState; club: Club }) 
         </ol>
       )}
       <p className="hint">
-        El club del ganador suma +{BALON.prestige[0]} de prestigio; los del 2.º y 3.º, +{BALON.prestige[1]}.
+        Compiten los jugadores de las cinco ligas. Gana quien más puntos suma entre títulos y rendimiento. Si el club es de tu liga, el del ganador suma +{BALON.prestige[0]} de prestigio y los del 2.º y 3.º, +{BALON.prestige[1]}.
       </p>
     </div>
   )
@@ -103,6 +111,9 @@ export function BalonDeOroHistory({ history, clubName }: { history: SeasonRecord
             <span className="bo-who">
               <strong>{e.name}</strong>
               <em>
+                <span className="bo-flag" title={leagueNameOf(e)}>
+                  {flagOf(e)}
+                </span>{' '}
                 {POS_LABEL[e.pos]} · {clubOf(e, clubName)}
               </em>
               <span className="bo-chips">{titleChips(e)}</span>

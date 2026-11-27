@@ -1,4 +1,4 @@
-import { USER_ID, computeTable } from './engine'
+import { ROUNDS, SCORING, USER_ID, computeTable, scoringWeight } from './engine'
 import type { DivisionState, LeagueState, SimTeam } from './engine'
 import type { Position } from './sample'
 import { clAllMatches } from './champions'
@@ -6,12 +6,17 @@ import type { ClState } from './champions'
 import type { DomesticSeason } from './domestic'
 import { HOME_ID_PREFIX } from './europe'
 import { createRng, mixSeed } from './rng'
+import { activeLeagueId } from './activeLeague'
+import type { LeagueId } from './leagues'
+import { worldSeason } from './worldLeagues'
+import type { WorldLeagueSeason } from './worldLeagues'
 
 /* ==========================================================================
    Lifetime Balón de Oro
-   Cada temporada, al cerrar, se puntúa a todos los candidatos:
+   Compiten los jugadores de las CINCO ligas de Lifetime: la tuya (con tu club) y las otras cuatro, que se simulan de fondo
+   con el mismo motor (worldLeagues.ts). Cada temporada, al cerrar, se puntúa a todos los candidatos:
      puntos = títulos del club (si el jugador participó) + puntos por su ranking de rendimiento personal
-   Gana quien más puntos suma. Todo lo ajustable está en BALON.
+   Gana quien más puntos suma. Los 10 primeros quedan en el historial. Todo lo ajustable está en BALON.
    ========================================================================== */
 
 export const BALON = {
@@ -42,8 +47,12 @@ export const BALON = {
 
   // Azar: solo para romper empates (puntos)
   tiebreak: 1,
-  // Cuántos jugadores se guardan en el historial de cada temporada
-  keep: 5,
+  // Cuántos jugadores se guardan en el historial de cada temporada (el top que se muestra en la carrera y en la gala)
+  keep: 10,
+
+  // Previsión de antes de que ruede el balón (parada de verano): goles esperados de un equipo medio por partido
+  // y cuánto cambia con cada punto de nivel por encima o por debajo de la media de su liga (mismo modelo que engine.ts)
+  expected: { goalsPerMatch: 1.33, sensitivity: 0.045 },
 
   // Prestigio para el club del ganador y para los de los puestos 2.º y 3.º
   prestige: [3, 1, 1],
@@ -56,7 +65,9 @@ export interface BalonEntry {
   name: string
   pos: Position
   club: string | null // null = tu club
-  teamId: number | null // id del club en tu liga (null si es un club invitado de Europa)
+  teamId: number | null // id del club en tu liga (null si juega en otra liga o en un club invitado de Europa): solo los clubes de tu liga ganan prestigio
+  league?: LeagueId // liga en la que juega (las entradas guardadas antes de las 5 ligas no lo traen)
+  rating?: number // valoración al calcular el premio
   points: number // total
   titlePts: number // por títulos del club
   rankPts: number // por el ranking de rendimiento
@@ -73,6 +84,7 @@ export interface BalonEntry {
 export interface BalonRecord {
   season: number
   top: BalonEntry[] // los mejores de la temporada; el primero es el ganador
+  round?: number // jornada hasta la que se calculó (38 = temporada completa). Sin definir = completa
 }
 
 export function balonWinner(r: BalonRecord | null | undefined): BalonEntry | null {
@@ -85,7 +97,12 @@ export interface BalonInput {
   domestic: DomesticSeason | null
   season: number
   seed: number
+  leagueId?: LeagueId // la liga de tu partida (si falta, la activa)
+  round?: number // jornada hasta la que se cuenta (si falta, las que lleva jugadas tu 1.ª división)
 }
+
+// 'pre': antes de que ruede el balón (previsión). 'mid': con la temporada a medias. 'final': temporada completa.
+export type BalonPhase = 'pre' | 'mid' | 'final'
 
 export interface BalonCand {
   key: string
@@ -93,11 +110,14 @@ export interface BalonCand {
   name: string
   pos: Position
   rating: number
-  teamId: number | null
+  teamId: number | null // club de tu liga (prestigio)
+  tid: number | null // id del club en su propia liga (para saber qué copa ganó)
+  src: 'home' | LeagueId // de qué liga viene: la tuya o una de las otras cuatro
+  league: LeagueId | null
   club: string | null
   clEntrant: string // id del club en la Champions
   inFirst: boolean // juega en 1.ª división
-  foreign: boolean
+  foreign: boolean // club invitado de Europa sin liga simulada (Portugal, Países Bajos)
   factor: number // peso de sus números de liga
   starts: number
   played: number
@@ -130,26 +150,66 @@ function divisionStats(div: DivisionState) {
   return { goals, assists, sheets }
 }
 
-function candidatesOf(league: LeagueState, champions: ClState | null, domestic: DomesticSeason | null): BalonCand[] {
-  const cands: BalonCand[] = []
-  const byId = new Map<string, BalonCand>()
+// Antes de jugar nada: goles, asistencias y vallas que se esperan de cada jugador según el nivel de su club y su peso en el reparto de goles
+function expectedStats(t: SimTeam, div: DivisionState) {
+  const mean = div.teams.reduce((n, x) => n + x.strength, 0) / Math.max(1, div.teams.length)
+  const k = Math.exp(BALON.expected.sensitivity * (t.strength - mean))
+  const teamGoals = ROUNDS * BALON.expected.goalsPerMatch * k
+  const sheets = ROUNDS * Math.exp(-BALON.expected.goalsPerMatch / k)
+  const scoreW = t.squad.map((p) => scoringWeight(p))
+  const assistW = t.squad.map((p) => SCORING.assistWeight[p.pos] * Math.pow(p.rating / 70, SCORING.assistExponent) * (p.starter ? 1 : 0.3))
+  const sumS = scoreW.reduce((a, b) => a + b, 0) || 1
+  const sumA = assistW.reduce((a, b) => a + b, 0) || 1
+  const goals = new Map<string, number>()
+  const assists = new Map<string, number>()
+  t.squad.forEach((p, i) => {
+    goals.set(p.id, (teamGoals * scoreW[i]) / sumS)
+    assists.set(p.id, (teamGoals * SCORING.assistChance * assistW[i]) / sumA)
+  })
+  return { goals, assists, sheets }
+}
 
-  const addTeam = (t: SimTeam, div: DivisionState, inFirst: boolean) => {
-    const st = divisionStats(div)
-    const played = Math.max(1, div.played)
+interface Pool {
+  cands: BalonCand[]
+  home: Map<string, BalonCand> // jugadores de tu liga por id
+  world: Map<string, BalonCand> // jugadores de las otras ligas por 'liga:id'
+}
+
+function candidatesOf(
+  league: LeagueState,
+  worlds: WorldLeagueSeason[],
+  homeId: LeagueId,
+  champions: ClState | null,
+  domestic: DomesticSeason | null,
+): Pool {
+  const cands: BalonCand[] = []
+  const home = new Map<string, BalonCand>()
+  const world = new Map<string, BalonCand>()
+  const clNames = new Map(champions?.entrants.map((e) => [e.id, e.name]) ?? [])
+  const clByName = new Map(champions?.entrants.map((e) => [e.name, e.id]) ?? [])
+
+  // src 'home' = tu liga. Para las otras ligas, src es su id y los clubes no tienen prestigio que ganar (teamId null)
+  const addTeam = (t: SimTeam, div: DivisionState, inFirst: boolean, src: 'home' | LeagueId) => {
+    const isHome = src === 'home'
+    const preseason = div.played === 0
+    const st = preseason ? expectedStats(t, div) : divisionStats(div)
+    const played = preseason ? ROUNDS : Math.max(1, div.played)
     const factor = inFirst ? 1 : BALON.secondDivisionFactor
-    const teamSheets = st.sheets.get(t.id) ?? 0
+    const teamSheets = preseason ? (st as ReturnType<typeof expectedStats>).sheets : ((st as ReturnType<typeof divisionStats>).sheets.get(t.id) ?? 0)
     for (const p of t.squad) {
-      const starts = p.starts ?? 0
+      const starts = preseason ? (p.starter ? ROUNDS : 0) : (p.starts ?? 0)
       const c: BalonCand = {
-        key: `t${t.id}:${p.id}`,
+        key: isHome ? `t${t.id}:${p.id}` : `w:${src}:${p.id}`,
         id: p.id,
         name: p.name,
         pos: p.pos,
         rating: p.rating,
-        teamId: t.id,
-        club: t.id === USER_ID ? null : t.name,
-        clEntrant: clEntrantId(t.id),
+        teamId: isHome ? t.id : null,
+        tid: t.id,
+        src,
+        league: isHome ? homeId : src,
+        club: isHome ? (t.id === USER_ID ? null : t.name) : t.name,
+        clEntrant: isHome ? clEntrantId(t.id) : (clByName.get(t.name) ?? ''),
         inFirst,
         foreign: false,
         factor,
@@ -165,24 +225,42 @@ function candidatesOf(league: LeagueState, champions: ClState | null, domestic: 
         titles: [],
       }
       cands.push(c)
-      byId.set(p.id, c)
+      if (isHome) home.set(p.id, c)
+      else world.set(`${src}:${p.id}`, c)
     }
   }
 
-  // Candidatos: los jugadores de los clubes de 1.ª, los de tu club (esté en la división que esté)…
-  for (const t of league.divisions[1].teams) addTeam(t, league.divisions[1], true)
+  // Candidatos de tu liga: los jugadores de los clubes de 1.ª y los de tu club (esté en la división que esté)…
+  for (const t of league.divisions[1].teams) addTeam(t, league.divisions[1], true, 'home')
   if (league.userDivision === 2) {
     const mine = league.divisions[2].teams.find((t) => t.id === USER_ID)
-    if (mine) addTeam(mine, league.divisions[2], false)
+    if (mine) addTeam(mine, league.divisions[2], false, 'home')
   }
 
-  // …y los que marcaron o asistieron en la Champions (incluidos los de clubes invitados)
+  // …los de la 1.ª de las otras cuatro ligas (y los de un club de su 2.ª que juegue la Champions)…
+  const worldClub = new Map<string, LeagueId>()
+  for (const w of worlds) {
+    for (const t of w.league.divisions[1].teams) {
+      addTeam(t, w.league.divisions[1], true, w.id)
+      worldClub.set(t.name, w.id)
+    }
+    for (const t of w.league.divisions[2].teams) {
+      if (!clByName.has(t.name)) continue
+      addTeam(t, w.league.divisions[2], false, w.id)
+      worldClub.set(t.name, w.id)
+    }
+  }
+
+  // …y los que marcaron o asistieron en la Champions (incluidos los de clubes inventados de Portugal y Países Bajos)
   if (champions) {
-    const names = new Map(champions.entrants.map((e) => [e.id, e.name]))
     const foreign = new Map<string, BalonCand>()
     const pick = (entrant: string, p: { id: string; name: string; pos: Position; rating: number }): BalonCand => {
-      const home = byId.get(p.id)
-      if (home && (entrant === 'user' || entrant.startsWith(HOME_ID_PREFIX))) return home
+      const mine = home.get(p.id)
+      if (mine && (entrant === 'user' || entrant.startsWith(HOME_ID_PREFIX))) return mine
+      const club = clNames.get(entrant) ?? ''
+      const lid = worldClub.get(club)
+      const real = lid ? world.get(`${lid}:${p.id}`) : undefined
+      if (real) return real
       const key = `eu:${entrant}:${p.id}`
       let c = foreign.get(key)
       if (!c) {
@@ -193,7 +271,10 @@ function candidatesOf(league: LeagueState, champions: ClState | null, domestic: 
           pos: p.pos,
           rating: p.rating,
           teamId: null,
-          club: names.get(entrant) ?? '',
+          tid: null,
+          src: 'home',
+          league: null,
+          club,
           clEntrant: entrant,
           inFirst: false,
           foreign: true,
@@ -223,18 +304,30 @@ function candidatesOf(league: LeagueState, champions: ClState | null, domestic: 
     }
   }
 
-  // Copa y Supercopa: goles y asistencias de los jugadores de 1.ª y de tu club (los de clubes de 2.ª o inferiores no compiten por el premio)
+  // Copa y Supercopa de tu liga: goles y asistencias de los jugadores de 1.ª y de tu club (los de clubes de 2.ª o inferiores no compiten por el premio)
   if (domestic) {
     for (const tie of [...domestic.copa.ties, ...domestic.supercopa.ties]) {
       for (const g of tie.goals ?? []) {
-        const scorer = byId.get(g.scorer)
+        const scorer = home.get(g.scorer)
         if (scorer) scorer.cg++
-        const helper = g.assist ? byId.get(g.assist) : undefined
+        const helper = g.assist ? home.get(g.assist) : undefined
         if (helper) helper.ca++
       }
     }
   }
-  return cands
+  // …y las de las otras ligas, con las mismas reglas
+  for (const w of worlds) {
+    if (!w.domestic) continue
+    for (const tie of [...w.domestic.copa.ties, ...w.domestic.supercopa.ties]) {
+      for (const g of tie.goals ?? []) {
+        const scorer = world.get(`${w.id}:${g.scorer}`)
+        if (scorer) scorer.cg++
+        const helper = g.assist ? world.get(`${w.id}:${g.assist}`) : undefined
+        if (helper) helper.ca++
+      }
+    }
+  }
+  return { cands, home, world }
 }
 
 // Rendimiento personal de la temporada (antes del multiplicador de posición)
@@ -246,25 +339,42 @@ function performance(c: BalonCand): number {
   return goals * BALON.goalWeight + assists * BALON.assistWeight + defence + rating
 }
 
-// Todos los candidatos de la temporada, con sus números y los títulos que les cuentan
+export function balonPhase(g: Pick<BalonInput, 'league' | 'round'>): BalonPhase {
+  const round = g.round ?? g.league.divisions[1].played
+  return round >= ROUNDS ? 'final' : round <= 0 ? 'pre' : 'mid'
+}
+
+// Todos los candidatos de la temporada (de las 5 ligas), con sus números y los títulos que les cuentan
 export function balonPool(g: BalonInput): BalonCand[] {
+  const homeId = g.leagueId ?? activeLeagueId()
+  const round = g.round ?? g.league.divisions[1].played
+  const complete = round >= ROUNDS
   const cl = g.champions && g.champions.season === g.season ? g.champions : null
   const domestic = g.domestic && g.domestic.season === g.season ? g.domestic : null
-  const cands = candidatesOf(g.league, cl, domestic)
+  const worlds = worldSeason(g.seed, g.season, round, homeId)
+  const { cands } = candidatesOf(g.league, worlds, homeId, cl, domestic)
 
-  // Quién ganó cada título esta temporada
+  // Quién ganó cada título esta temporada. La liga solo se decide con las 38 jornadas jugadas
   const first = g.league.divisions[1]
-  const leagueChampion = first.played > 0 ? computeTable(first)[0]?.id : undefined
+  const champion: Record<string, number | undefined> = {
+    home: complete && first.played > 0 ? computeTable(first)[0]?.id : undefined,
+  }
+  const cups: Record<string, DomesticSeason | null> = { home: domestic }
+  for (const w of worlds) {
+    champion[w.id] = w.complete ? computeTable(w.league.divisions[1])[0]?.id : undefined
+    cups[w.id] = w.domestic
+  }
   const clChampion = cl?.champion ?? null
 
   for (const c of cands) {
     // Los títulos solo cuentan si el jugador participó (titular en al menos minShare de los partidos de liga de su club)
     if (!(c.foreign || c.starts >= BALON.minShare * c.played)) continue
     if (clChampion !== null && c.clEntrant === clChampion) c.titles.push('champions')
-    if (c.teamId === null) continue
-    if (c.inFirst && c.teamId === leagueChampion) c.titles.push('liga')
-    if (domestic && cupEntrantId(c.teamId) === domestic.copa.champion) c.titles.push('copa')
-    if (domestic && cupEntrantId(c.teamId) === domestic.supercopa.champion) c.titles.push('supercopa')
+    if (c.foreign || c.tid === null) continue
+    const ds = cups[c.src]
+    if (c.inFirst && c.tid === champion[c.src]) c.titles.push('liga')
+    if (ds && cupEntrantId(c.tid) === ds.copa.champion) c.titles.push('copa')
+    if (ds && cupEntrantId(c.tid) === ds.supercopa.champion) c.titles.push('supercopa')
   }
   return cands
 }
@@ -274,8 +384,11 @@ export function balonScore(c: BalonCand): number {
   return performance(c) * BALON.positionMult[c.pos]
 }
 
+// El premio de la temporada (o su carrera, si todavía no terminó): los BALON.keep mejores de las cinco ligas, ordenados por puntos
 export function computeBalonDeOro(g: BalonInput): BalonRecord | null {
-  const cands = balonPool(g)
+  const homeId = g.leagueId ?? activeLeagueId()
+  const round = g.round ?? g.league.divisions[1].played
+  const cands = balonPool({ ...g, leagueId: homeId, round })
   if (cands.length === 0) return null
 
   // Ranking de rendimiento
@@ -291,12 +404,14 @@ export function computeBalonDeOro(g: BalonInput): BalonRecord | null {
       pos: c.pos,
       club: c.club,
       teamId: c.teamId,
+      ...(c.league ? { league: c.league } : {}),
+      rating: c.rating,
       points: titlePts + rankPts + rng() * BALON.tiebreak,
       titlePts,
       rankPts,
       rank: i + 1,
-      goals: c.lg + c.cg + c.clg,
-      assists: c.la + c.ca + c.cla,
+      goals: Math.round(c.lg + c.cg + c.clg),
+      assists: Math.round(c.la + c.ca + c.cla),
       clGoals: c.clg,
       clAssists: c.cla,
       cupGoals: c.cg,
@@ -309,10 +424,10 @@ export function computeBalonDeOro(g: BalonInput): BalonRecord | null {
     .sort((a, b) => b.points - a.points || a.rank - b.rank)
     .slice(0, BALON.keep)
     .map((e) => ({ ...e, points: Math.round(e.points) }))
-  return { season: g.season, top }
+  return { season: g.season, top, round }
 }
 
-// Prestigio que gana el club de cada uno de los tres primeros (solo clubes de tu liga)
+// Prestigio que gana el club de cada uno de los tres primeros (solo clubes de tu liga: los de las otras ligas no tienen prestigio en tu partida)
 export function balonPrestige(record: BalonRecord | null): { teamId: number; bonus: number }[] {
   if (!record) return []
   return record.top

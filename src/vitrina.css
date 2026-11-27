@@ -118,6 +118,12 @@
 .bo-winners em { grid-column: 2; font-style: normal; font-size: 0.76rem; color: var(--muted); }
 .bo-season { font-size: 0.78rem; font-weight: 800; color: #fbbf24; }
 
+/* Carrera de candidatos (top 10) y bandera de la liga de cada jugador */
+.bo-flag { font-size: 0.95em; }
+.bo-race .bo-top li:nth-child(1) .bo-pos { color: #fbbf24; }
+.bo-race .bo-top li:nth-child(2) .bo-pos, .bo-race .bo-top li:nth-child(3) .bo-pos { color: #e2e8f0; }
+.bo-race .hint { margin: 2px 0 8px; }
+
 @media (max-width: 520px) {
   .bo-hero { gap: 12px; }
   .bo-winner { font-size: 1.15rem; }

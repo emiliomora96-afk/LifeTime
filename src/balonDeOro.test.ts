@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { advance, initialGame } from './game'
 import type { GameState } from './game'
-import { BALON, balonPrestige, computeBalonDeOro } from './balonDeOro'
+import { BALON, balonPhase, balonPrestige, computeBalonDeOro } from './balonDeOro'
+import type { BalonRecord } from './balonDeOro'
 import { buildLegacy, legacyText } from './legacy'
 import { sponsorPrestige } from './economy'
 import type { Club } from './types'
@@ -47,7 +48,7 @@ describe('Lifetime Balón de Oro', () => {
       expect(shown?.top[0].id).toBe(saved?.top[0].id)
       expect(shown?.top[0].points).toBe(saved?.top[0].points)
     }
-  })
+  }, 120_000)
 
   it('los puntos son títulos + ranking (más un desempate de menos de 1 punto)', () => {
     for (const r of g.history) {
@@ -60,9 +61,20 @@ describe('Lifetime Balón de Oro', () => {
   })
 
   it('el prestigio solo va a clubes de tu liga: +3 al ganador, +1 al 2.º y 3.º', () => {
-    const rec = g.history.find((r) => r.balon && r.balon.top.slice(0, 3).every((e) => e.teamId !== null))?.balon ?? null
-    expect(rec).not.toBeNull()
-    expect(balonPrestige(rec).map((a) => a.bonus)).toEqual([3, 1, 1])
+    // Los jugadores de las otras cuatro ligas compiten, pero sus clubes no existen en tu liga: no cobran prestigio
+    for (const r of g.history) {
+      const top3 = (r.balon?.top ?? []).slice(0, 3)
+      const awards = balonPrestige(r.balon ?? null)
+      expect(awards).toHaveLength(top3.filter((e) => e.teamId !== null).length)
+    }
+    const e = g.history[0].balon?.top[0] as BalonRecord['top'][number]
+    const rec: BalonRecord = { season: 1, top: [{ ...e, teamId: 5 }, { ...e, teamId: null }, { ...e, teamId: 7 }] }
+    expect(balonPrestige(rec)).toEqual([
+      { teamId: 5, bonus: 3 },
+      { teamId: 7, bonus: 1 },
+    ])
+    const own: BalonRecord = { season: 1, top: [{ ...e, teamId: 1 }, { ...e, teamId: 2 }, { ...e, teamId: 3 }] }
+    expect(balonPrestige(own).map((a) => a.bonus)).toEqual([3, 1, 1])
   })
 
   it('el legado cuenta los Balones de Oro de tu club', () => {
@@ -77,6 +89,31 @@ describe('Lifetime Balón de Oro', () => {
     const ofensivos = ganadores.filter((w) => w.pos === 'DEL' || w.pos === 'MED')
     expect(ofensivos.length).toBeGreaterThan(0)
     for (const w of ofensivos) expect(w.goals + w.assists).toBeGreaterThanOrEqual(12)
+  })
+
+  it('compiten las cinco ligas: ganan jugadores de varios países y casi todos los top 10 mezclan ligas', () => {
+    const ganadores = new Set(g.history.flatMap((r) => (r.balon ? [r.balon.top[0].league] : [])))
+    expect(ganadores.size).toBeGreaterThanOrEqual(3)
+    // Alguna temporada una liga puede copar el top 10 (un equipazo que lo gana todo), pero no es lo normal
+    const mixtos = g.history.filter((r) => new Set((r.balon?.top ?? []).map((e) => e.league)).size >= 2).length
+    expect(mixtos).toBeGreaterThanOrEqual(Math.floor(g.history.length * 0.8))
+  })
+
+  it('gana el mejor: el primero del top 10 es el que más puntos suma', () => {
+    for (const r of g.history) {
+      const top = r.balon?.top ?? []
+      expect(top).toHaveLength(BALON.keep)
+      expect(top[0].points).toBeGreaterThanOrEqual(top[1].points)
+    }
+  })
+
+  it('desde la primera parada hay un top 10 de candidatos (sin títulos, solo previsión)', () => {
+    const start = initialGame(() => 0.5)
+    expect(balonPhase(start)).toBe('pre')
+    const race = computeBalonDeOro({ league: start.league, champions: null, domestic: null, season: start.season, seed: start.seed })
+    expect(race?.top).toHaveLength(BALON.keep)
+    for (const e of race?.top ?? []) expect(e.titles).toHaveLength(0)
+    expect(new Set((race?.top ?? []).map((e) => e.league)).size).toBeGreaterThanOrEqual(2)
   })
 
   it('el prestigio no tiene tope, pero los patrocinios sí', () => {

@@ -5,6 +5,7 @@ import type { Rng } from './rng'
 import { clamp, createRng, mixSeed, poisson, shuffle } from './rng'
 import { placeholderSquad, squadStrength } from './squads'
 import { activeLeague } from './activeLeague'
+import { worldClubSquad } from './worldLeagues'
 import type { EuroRecord, MatchTag, Reach, ScorerRow, TGoal, TMatch } from './tournament'
 import {
   EXTRA_TIME_GOALS,
@@ -145,7 +146,10 @@ function buildClTeams(entrants: Entrant[], league: LeagueState, seed: number, se
     } else if (esp) {
       team = { ...esp, id, name: e.name, form: 0, tactic: 'equilibrada' }
     } else {
-      const squad = placeholderSquad(id, e.level, createRng(mixSeed(seed, season, 3636, i)), poolFor(e.country))
+      // Los clubes de las otras ligas juegan con la plantilla real de su liga (worldLeagues.ts): así sus goles y asistencias
+      // en la Champions son de los mismos jugadores que compiten por el Balón de Oro. Los de Portugal y Países Bajos siguen siendo inventados.
+      const squad =
+        worldClubSquad(seed, season, e.name, e.level) ?? placeholderSquad(id, e.level, createRng(mixSeed(seed, season, 3636, i)), poolFor(e.country))
       team = { id, name: e.name, level: e.level, strength: squadStrength(squad), form: 0, tactic: 'equilibrada', squad }
     }
     teams.set(e.id, team)
