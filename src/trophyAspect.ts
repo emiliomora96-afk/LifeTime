@@ -15,13 +15,18 @@ export const TROPHY_ASPECT: Record<TrophyId, number> = {
   balon: 0.842, // Lifetime Balón de Oro
 }
 
-// Las ligas nuevas aún no tienen sus trofeos medidos: hasta entonces se usa una proporción media
-// (cuando se añadan las imágenes se puede afinar aquí, por liga y trofeo)
-const OTHER_LEAGUE_ASPECT: Partial<Record<TrophyId, number>> = { liga: 0.5, copa: 0.65, supercopa: 0.7 }
+// Ancho / alto de los trofeos de las demás ligas (ya medidos de sus imágenes)
+type OtherAspect = Partial<Record<TrophyId, number>>
+const OTHER_LEAGUE_ASPECT: Record<string, OtherAspect> = {
+  ing: { liga: 0.367, copa: 0.561, supercopa: 0.467 },
+  ita: { liga: 0.77, copa: 0.436, supercopa: 0.461 },
+  ale: { liga: 0.672, copa: 0.498, supercopa: 0.461 },
+  fra: { liga: 0.678, copa: 0.434, supercopa: 0.453 },
+}
 
 export function aspectOf(id: TrophyId): number {
   if ((id === 'liga' || id === 'copa' || id === 'supercopa') && activeLeagueId() !== 'esp') {
-    return OTHER_LEAGUE_ASPECT[id] ?? TROPHY_ASPECT[id]
+    return OTHER_LEAGUE_ASPECT[activeLeagueId()]?.[id] ?? TROPHY_ASPECT[id]
   }
   return TROPHY_ASPECT[id]
 }

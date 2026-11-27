@@ -18,6 +18,7 @@ export default function TopBar({ club, game, onBudget, onMenu }: Props) {
         <Crest
           name={club.name}
           shape={club.crestShape}
+          escudo={club.escudo}
           primary={club.primaryColor}
           secondary={club.secondaryColor}
           size={30}

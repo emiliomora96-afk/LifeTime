@@ -8,6 +8,9 @@ import { getTable } from './season'
 import { europeInfo } from './europe'
 import MiniBoard from './MiniBoard'
 import ErrorBoundary from './ErrorBoundary'
+import Crest from './Crest'
+import Camiseta from './Camiseta'
+import { escudoDeClub, uniformeDeClub } from './clubIdentity'
 
 interface Props {
   club: Club
@@ -24,6 +27,10 @@ export default function Dashboard({ club, game, onGoTo }: Props) {
   const requiredLeft = unanswered.filter((n) => n.required).length
 
   const level = game.league.userDivision
+  const teams = game.league.divisions[level].teams
+  const colorsOf = (name: string): [string, string] => teams.find((t) => t.name === name)?.colors ?? ['#475569', '#cbd5e1']
+  const escudo = escudoDeClub(club)
+  const uniforme = uniformeDeClub(club)
   const table = getTable(game.league, level)
   const myIndex = table.findIndex((r) => r.name === null)
   const top = table.slice(0, 6).map((row, i) => ({ row, pos: i + 1 }))
@@ -31,6 +38,22 @@ export default function Dashboard({ club, game, onGoTo }: Props) {
 
   return (
     <div className="dash">
+      <section className="card club-ficha">
+        <div className="club-ficha-imgs">
+          <Crest name={club.name} shape={club.crestShape} escudo={escudo} primary={club.primaryColor} secondary={club.secondaryColor} size={64} />
+          <Camiseta uniforme={uniforme} escudo={escudo} size={92} />
+        </div>
+        <div className="club-ficha-texto">
+          <p className="club-ficha-nombre">{club.name}</p>
+          <p className="club-ficha-datos">
+            {club.city} · {club.stadium}
+          </p>
+          <p className="club-ficha-datos">
+            {club.league} · {level}.ª división
+          </p>
+        </div>
+      </section>
+
       <section className="card stop-card">
         <h2>
           Parada actual · Temporada {game.season} · Jornada {game.round} de {ROUNDS_PER_SEASON}
@@ -93,7 +116,19 @@ export default function Dashboard({ club, game, onGoTo }: Props) {
                 )}
                 <tr className={row.name === null ? 'me' : ''}>
                   <td>{pos}</td>
-                  <td>{row.name ?? club.name}</td>
+                  <td>
+                    <span className="club-cell">
+                      <Crest
+                        name={row.name ?? club.name}
+                        shape={club.crestShape}
+                        escudo={row.name === null ? escudo : undefined}
+                        primary={row.name === null ? club.primaryColor : colorsOf(row.name)[0]}
+                        secondary={row.name === null ? club.secondaryColor : colorsOf(row.name)[1]}
+                        size={22}
+                      />
+                      <span>{row.name ?? club.name}</span>
+                    </span>
+                  </td>
                   <td>{row.played}</td>
                   <td>{row.points}</td>
                 </tr>

@@ -17,6 +17,7 @@ import Market from './MarketPage'
 import Academy from './AcademyPage'
 import LegacyScreen from './LegacyScreen'
 import type { Club } from './types'
+import { ClubKitProvider } from './ClubKit'
 import type { SectionId } from './sections'
 import { MISSION_COST } from './config'
 import type { InvestArea, Notice, NoticeOption } from './config'
@@ -26,7 +27,7 @@ import { GAME_KEY, advance, hasCompatibleSave, initialGame, loadGame, saveGame }
 import type { GameState, ScoutOrder } from './game'
 import { addUserPlayer, getUserSquad, removeUserPlayer, setUserAutoLineup, swapUserStarters } from './engine'
 import type { Listing, MarketOffer } from './market'
-import { buyBlocker, buyPlayer, quickBuyer, quickSalePrice, sellBlocker, sellPlayer } from './market'
+import { buyBlocker, buyPlayer, quickBuyer, quickSalePrice, sellBlocker, sellPlayer, sellYouth, youthSellBlocker } from './market'
 import type { SimPlayer } from './players'
 import { MAX_SQUAD } from './squads'
 import type { Tactic } from './engine'
@@ -194,6 +195,20 @@ export default function App() {
     setGame({ ...game, academy: game.academy.filter((p) => p.id !== player.id) })
   }
 
+  // Venta directa de un juvenil desde la Cantera (mismo precio y reglas de mercado que la venta directa)
+  function handleSellYouth(player: SimPlayer) {
+    if (!club || youthSellBlocker(game) !== null) return
+    if (!game.academy.some((p) => p.id === player.id)) return
+    const amount = quickSalePrice(player)
+    const buyer = quickBuyer(game, player.id, player)
+    updateBudget(club, amount)
+    setGame({
+      ...game,
+      league: sellYouth(game.league, player, buyer.id, amount),
+      academy: game.academy.filter((p) => p.id !== player.id),
+    })
+  }
+
   function handleContinue() {
     // Al salir del Cierre se aplica el balance de la temporada (con la posición final)
     if (club && game.eventId === null && game.baseStop === 'cierre') {
@@ -247,7 +262,7 @@ export default function App() {
           />
         )
       case 'cantera':
-        return <Academy club={c} game={game} onPromote={handlePromote} onRelease={handleRelease} onScout={handleScout} />
+        return <Academy club={c} game={game} onPromote={handlePromote} onRelease={handleRelease} onSell={handleSellYouth} onScout={handleScout} />
       case 'finanzas':
         return <FinancesLive club={c} game={game} onInvest={handleInvest} />
       case 'directiva':
@@ -260,6 +275,7 @@ export default function App() {
   }
 
   return (
+    <ClubKitProvider club={club} game={game}>
     <div className="app">
       <div className="main">
         <div className="head">
@@ -279,5 +295,6 @@ export default function App() {
       <MobileNav current={section} onSelect={handleSelect} />
       <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} onSelect={handleSelect} onReset={handleReset} />
     </div>
+    </ClubKitProvider>
   )
 }

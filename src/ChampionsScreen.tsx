@@ -63,7 +63,7 @@ const nameOf = (v: View, id: string): string => {
 
 function ClubCrest({ e, club, size }: { e: Entrant; club: Club; size: number }) {
   return e.user ? (
-    <Crest name={club.name} shape={club.crestShape} primary={club.primaryColor} secondary={club.secondaryColor} size={size} />
+    <Crest name={club.name} shape={club.crestShape} escudo={club.escudo} primary={club.primaryColor} secondary={club.secondaryColor} size={size} />
   ) : (
     <Crest name={e.name} shape={SHAPES[hash(e.id) % 3]} primary={e.colors[0]} secondary={e.colors[1]} size={size} />
   )

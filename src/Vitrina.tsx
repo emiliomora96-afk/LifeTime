@@ -94,9 +94,22 @@ function titlesText(n: number, unit: [string, string] = ['título', 'títulos'])
   return n === 1 ? `1 ${unit[0]}` : `${n} ${unit[1]}`
 }
 
-function SlotView({ slot }: { slot: Slot }) {
+// Filas de profundidad que necesita un trofeo según cuántos hay
+function rowsFor(count: number): number {
+  const shown = Math.min(count, MAX_PIECES)
+  return Math.max(1, Math.min(MAX_ROWS, Math.ceil(shown / ROW_MAX)))
+}
+
+// La repisa crece hacia arriba lo que suben las filas de atrás, para que los trofeos nunca tapen el nombre
+// (todos los huecos de una misma balda usan la misma altura, así sus tablas quedan alineadas)
+const STAGE_BASE = 148 // alto de la repisa con una sola fila (igual que en vitrina.css)
+function stageHeight(rows: number): number {
+  return STAGE_BASE + (rows - 1) * RISE
+}
+
+function SlotView({ slot, shelfRows }: { slot: Slot; shelfRows: number }) {
   const shown = Math.min(slot.count, MAX_PIECES)
-  const rowCount = Math.max(1, Math.min(MAX_ROWS, Math.ceil(shown / ROW_MAX)))
+  const rowCount = rowsFor(slot.count)
   const perRow = Math.ceil(shown / rowCount)
   const h = trophyHeight(slot.id, perRow)
   const w = Math.round(h * aspectOf(slot.id))
@@ -107,7 +120,7 @@ function SlotView({ slot }: { slot: Slot }) {
   return (
     <div className="vt-slot" data-won={slot.count > 0}>
       <div className="vt-name">{slot.name}</div>
-      <div className="vt-stage">
+      <div className="vt-stage" style={{ height: stageHeight(Math.max(shelfRows, rowCount)) }}>
         {slot.count === 0 ? (
           <>
             <span className="vt-piece vt-ghost">
@@ -158,6 +171,7 @@ function SlotView({ slot }: { slot: Slot }) {
 
 export default function Vitrina({ legacy }: { legacy: Legacy }) {
   const shelves = buildShelves(legacy)
+  const rowsOfShelf = (shelf: Shelf) => Math.max(1, ...shelf.slots.map((sl) => rowsFor(sl.count)))
   return (
     <div className="vt-case">
       <div className="vt-glass">
@@ -166,7 +180,7 @@ export default function Vitrina({ legacy }: { legacy: Legacy }) {
             <div className="vt-shelf-title">{shelf.title}</div>
             <div className="vt-row">
               {shelf.slots.map((slot) => (
-                <SlotView key={slot.id} slot={slot} />
+                <SlotView key={slot.id} slot={slot} shelfRows={rowsOfShelf(shelf)} />
               ))}
             </div>
           </div>

@@ -146,17 +146,8 @@ export function sellBlocker(game: GameState, player: SimPlayer): string | null {
 }
 
 // El jugador pasa a otro club, que suelta a su peor jugador de esa posición si le sobra gente
-export function sellPlayer(league: LeagueState, playerId: string, teamId: number, amount = 0): LeagueState {
-  const player = getUserSquad(league).find((p) => p.id === playerId)
-  if (!player) return league
-
-  let next = replaceTeam(league, USER_ID, (t) =>
-    withSquad(
-      t,
-      t.squad.filter((p) => p.id !== playerId),
-    ),
-  )
-  next = replaceTeam(next, teamId, (t) => {
+function transferToClub(league: LeagueState, player: SimPlayer, teamId: number, amount: number): LeagueState {
+  return replaceTeam(league, teamId, (t) => {
     const list = [...t.squad, { ...player, starter: false, starts: 0 }]
     while (list.length > MAX_SQUAD) {
       const worst = list
@@ -167,14 +158,38 @@ export function sellPlayer(league: LeagueState, playerId: string, teamId: number
     }
     return { ...withSquad(t, list), budget: (t.budget ?? 0) - amount }
   })
-  return next
+}
+
+export function sellPlayer(league: LeagueState, playerId: string, teamId: number, amount = 0): LeagueState {
+  const player = getUserSquad(league).find((p) => p.id === playerId)
+  if (!player) return league
+
+  const next = replaceTeam(league, USER_ID, (t) =>
+    withSquad(
+      t,
+      t.squad.filter((p) => p.id !== playerId),
+    ),
+  )
+  return transferToClub(next, player, teamId, amount)
+}
+
+/* ---------- Vender juveniles de la cantera ---------- */
+// Se venden desde la propia Cantera (sin ir al Mercado), pero solo con el mercado abierto (Verano e Invierno).
+// Un juvenil no está en tu plantilla, así que no hay mínimo por posición que respetar.
+export function youthSellBlocker(game: GameState): string | null {
+  return marketOpen(game) ? null : 'Solo en Verano o Invierno'
+}
+
+// El juvenil pasa al club comprador (tu cantera lo pierde por fuera, en App)
+export function sellYouth(league: LeagueState, player: SimPlayer, teamId: number, amount: number): LeagueState {
+  return transferToClub(league, player, teamId, amount)
 }
 
 // Qué club se queda con tu jugador en una venta directa (siempre el mismo para la misma parada)
-export function quickBuyer(game: GameState, playerId: string): SimTeam {
+export function quickBuyer(game: GameState, playerId: string, youth?: SimPlayer): SimTeam {
   const all = rivals(game.league)
   const rng = createRng(mixSeed(game.seed, game.season, game.round, hash(playerId)))
-  const player = getUserSquad(game.league).find((p) => p.id === playerId)
+  const player = youth ?? getUserSquad(game.league).find((p) => p.id === playerId)
   // Solo compran los clubes que pueden pagarlo (si ninguno puede, el más rico se queda con el jugador)
   const price = player ? quickSalePrice(player) : 0
   const rich = all.filter((r) => (r.team.budget ?? 0) >= price)

@@ -12,6 +12,7 @@ import { ACADEMY_MAX_AGE, academyCapacity, intakeSize } from './academy'
 import { phaseOf, playerSalary, potentialLabel } from './players'
 import type { SimPlayer } from './players'
 import { MAX_SQUAD } from './squads'
+import { quickSalePrice, youthSellBlocker } from './market'
 import { PHASES, deltaClass, deltaText } from './playerView'
 
 interface Props {
@@ -19,16 +20,18 @@ interface Props {
   game: GameState
   onPromote: (player: SimPlayer) => void
   onRelease: (player: SimPlayer) => void
+  onSell: (player: SimPlayer) => void
   onScout: (order: ScoutOrder) => void
 }
 
-export default function Academy({ club, game, onPromote, onRelease, onScout }: Props) {
+export default function Academy({ club, game, onPromote, onRelease, onSell, onScout }: Props) {
   const [confirm, setConfirm] = useState<string | null>(null)
 
   const level = game.investments.academy
   const capacity = academyCapacity(level)
   const squadSize = getUserSquad(game.league).length
   const squadFull = squadSize >= MAX_SQUAD
+  const sellBlocked = youthSellBlocker(game)
   const youths = [...game.academy].sort((a, b) => b.age - a.age || b.rating - a.rating)
 
   function ask(key: string, action: () => void) {
@@ -82,6 +85,7 @@ export default function Academy({ club, game, onPromote, onRelease, onScout }: P
                 <th className="num">Potencial</th>
                 <th>Fase</th>
                 <th className="num">Sueldo si sube</th>
+                <th className="num">Venta directa</th>
                 <th />
               </tr>
             </thead>
@@ -91,6 +95,7 @@ export default function Academy({ club, game, onPromote, onRelease, onScout }: P
                 const phase = PHASES[phaseOf(p)]
                 const upKey = 'u' + p.id
                 const outKey = 'r' + p.id
+                const sellKey = 's' + p.id
                 return (
                   <tr key={p.id}>
                     <td>
@@ -114,6 +119,7 @@ export default function Academy({ club, game, onPromote, onRelease, onScout }: P
                     <td className="num" data-label="Potencial">{potentialLabel(p)}</td>
                     <td className={phase.cls} data-label="Fase">{phase.label}</td>
                     <td className="num" data-label="Sueldo si sube">{formatMoney(playerSalary(p))}</td>
+                    <td className="num" data-label="Venta directa">{formatMoney(quickSalePrice(p))}</td>
                     <td className="num">
                       <div className="row-btns">
                         <button
@@ -127,6 +133,15 @@ export default function Academy({ club, game, onPromote, onRelease, onScout }: P
                         </button>
                         <button
                           type="button"
+                          className="mini-btn"
+                          disabled={sellBlocked !== null}
+                          title={sellBlocked ?? undefined}
+                          onClick={() => ask(sellKey, () => onSell(p))}
+                        >
+                          {confirm === sellKey ? '¿Confirmar venta?' : 'Vender'}
+                        </button>
+                        <button
+                          type="button"
                           className="mini-btn danger"
                           onClick={() => ask(outKey, () => onRelease(p))}
                         >
@@ -134,13 +149,14 @@ export default function Academy({ club, game, onPromote, onRelease, onScout }: P
                         </button>
                       </div>
                       {squadFull ? <small className="blocker">Plantilla llena ({MAX_SQUAD})</small> : null}
+                      {sellBlocked ? <small className="blocker">Vender: {sellBlocked}</small> : null}
                     </td>
                   </tr>
                 )
               })}
               {youths.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="hint center">
+                  <td colSpan={9} className="hint center">
                     La cantera está vacía. Al empezar la próxima temporada llegarán {intakeSize(level, 0)} juveniles.
                   </td>
                 </tr>
@@ -151,7 +167,9 @@ export default function Academy({ club, game, onPromote, onRelease, onScout }: P
         <p className="hint">
           A los {ACADEMY_MAX_AGE} años es su último año: si no lo subes al primer equipo, se va al terminar la
           temporada. Cada temporada llegan juveniles nuevos mientras haya plazas libres. Más inversión en cantera
-          significa más plazas y mejor potencial (se cambia en Finanzas).
+          significa más plazas y mejor potencial (se cambia en Finanzas). Puedes vender a un juvenil directamente
+          desde aquí, sin pasar por el Mercado, con el mercado abierto (paradas de Verano e Invierno); la venta
+          directa paga un 15% menos que su valor de mercado.
         </p>
       </div>
 

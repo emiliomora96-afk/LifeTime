@@ -63,7 +63,7 @@ export default function MiniBoard({ club, league, onOpenTable }: Props) {
                   </td>
                   <td>
                     <span className="club-cell">
-                      <Crest name={r.name} shape={r.isMe ? club.crestShape : 'classic'} primary={r.colors[0]} secondary={r.colors[1]} size={20} />
+                      <Crest name={r.name} shape={r.isMe ? club.crestShape : 'classic'} escudo={r.isMe ? club.escudo : undefined} primary={r.colors[0]} secondary={r.colors[1]} size={24} />
                       <span className="club-name">{r.name}</span>
                     </span>
                   </td>

@@ -9,6 +9,8 @@ import { buildLegacy, legacyText, seasonLine } from './legacy'
 import { exportSave, importSave, saveFileName } from './save'
 import PageHead from './PageHead'
 import Crest from './Crest'
+import Camiseta from './Camiseta'
+import { escudoDeClub, uniformeDeClub } from './clubIdentity'
 import Vitrina from './Vitrina'
 
 interface Props {
@@ -154,8 +156,9 @@ export default function LegacyScreen({ club, game, onImport, onNewGame }: Props)
       />
 
       <section className="card lg-hero">
-        <div className="lg-crest">
-          <Crest name={club.name} shape={club.crestShape} primary={club.primaryColor} secondary={club.secondaryColor} size={72} />
+        <div className="lg-crest" style={{ gap: 16, alignItems: 'flex-end' }}>
+          <Crest name={club.name} shape={club.crestShape} escudo={club.escudo} primary={club.primaryColor} secondary={club.secondaryColor} size={72} />
+          <Camiseta uniforme={uniformeDeClub(club)} escudo={escudoDeClub(club)} size={96} />
         </div>
         <h2>{club.name}</h2>
         <p>

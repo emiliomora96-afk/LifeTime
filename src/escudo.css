@@ -1,0 +1,44 @@
+/* Escudo: capas pintadas con máscara (un solo PNG por capa, el color sale del código) */
+.escudo {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  line-height: 0;
+  vertical-align: middle;
+}
+.escudo-capa,
+.escudo-simbolo {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.escudo-capa {
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+}
+.escudo-simbolo {
+  inset: auto;
+}
+/* Sombra suave para que se vea sobre fondos oscuros (tablas, barra superior) */
+.club-cell .escudo,
+.topbar-club .escudo {
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
+}
+
+/* Ficha del club (pantalla de inicio) */
+.club-ficha {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.club-ficha-texto { min-width: 0; flex: 1; }
+.club-ficha-texto h2 { margin: 0 0 6px; }
+.club-ficha-nombre { margin: 0 0 4px; font-size: 1.25rem; font-weight: 700; overflow-wrap: anywhere; }
+.club-ficha-datos { margin: 0; color: var(--muted); font-size: 0.9rem; }
+.club-ficha-imgs { display: flex; align-items: center; gap: 10px; flex: none; }
+.dash .club-ficha { grid-column: 1 / -1; }
+.club-cell { vertical-align: middle; }

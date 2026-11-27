@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { generatePortraitSpec } from './generator';
-import { drawPortrait } from './renderer';
+import { drawPortrait, type PortraitKit } from './renderer';
 
 export interface PlayerPortraitProps {
   /** id o nombre estable del jugador: el mismo valor da siempre la misma cara. */
@@ -10,11 +10,17 @@ export interface PlayerPortraitProps {
   /** Lado en píxeles CSS (por defecto 160). */
   size?: number;
   className?: string;
+  /** Uniforme del club: si se pasa, la camiseta del retrato se tiñe con sus colores. */
+  kit?: PortraitKit;
 }
 
-export function PlayerPortrait({ seed, nationality, age, size = 160, className }: PlayerPortraitProps) {
+export function PlayerPortrait({ seed, nationality, age, size = 160, className, kit }: PlayerPortraitProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const spec = useMemo(() => generatePortraitSpec(seed, nationality, age), [seed, nationality, age]);
+  // El kit llega como objeto nuevo en cada render: se compara por contenido para no redibujar de más
+  const kitKey = kit ? JSON.stringify(kit) : '';
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const kitStable = useMemo(() => kit, [kitKey]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -26,13 +32,13 @@ export function PlayerPortrait({ seed, nationality, age, size = 160, className }
     canvas.height = px;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    drawPortrait(ctx, spec, px).catch((e) => {
+    drawPortrait(ctx, spec, px, kitStable).catch((e) => {
       if (!cancelled) console.error(e);
     });
     return () => {
       cancelled = true;
     };
-  }, [spec, size]);
+  }, [spec, size, kitStable]);
 
   return (
     <canvas

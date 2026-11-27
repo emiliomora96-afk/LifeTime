@@ -109,7 +109,7 @@ export default function Standings({ club, league }: { club: Club; league: League
                     </td>
                     <td>
                       <span className="club-cell">
-                        <Crest name={r.name ?? club.name} shape={r.name === null ? club.crestShape : 'classic'} primary={c1} secondary={c2} size={20} />
+                        <Crest name={r.name ?? club.name} shape={r.name === null ? club.crestShape : 'classic'} escudo={r.name === null ? club.escudo : undefined} primary={c1} secondary={c2} size={28} />
                         <span className="club-name">{r.name ?? club.name}</span>
                         {tab === 1 && zone && zone !== 'down' && (
                           <span className="club-trophy" title={EUROPE.find((c) => c.id === zone)?.name}>

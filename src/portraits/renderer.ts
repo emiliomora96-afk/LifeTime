@@ -11,6 +11,18 @@ import {
   type PieceLayer,
 } from './config';
 import type { PortraitSpec } from './generator';
+import { bordeAuto, hexToRgb } from '../colorUtils';
+import { formaDe, urlForma, urlSimbolo } from '../crestAssets';
+import type { EscudoData } from '../types';
+
+/** Uniforme del club con el que se tiñe la camiseta del retrato. */
+export interface PortraitKit {
+  estilo: 'lisa' | 'dos-colores' | 'rayas';
+  color1: string;
+  color2: string;
+  /** Escudo del club: va en el pecho (a la derecha), junto a la L de Lifetime (a la izquierda). */
+  escudo?: EscudoData;
+}
 
 // ---------- Carga de imágenes (con caché) ----------
 
@@ -169,6 +181,182 @@ function fittedHair(
   return out;
 }
 
+
+// ---------- Chaqueta con los colores del club ----------
+// La base trae una camiseta blanca sin mangas. Se detecta (píxeles grises/blancos del torso) y se tiñe con
+// el uniforme conservando sombras y líneas. Las mangas largas se hacen tiñendo la piel que queda a los lados
+// de la prenda (los brazos). Rayas: franjas verticales color1/color2.
+
+const KIT = {
+  fromY: 640, // desde aquí se busca la prenda
+  sleeveFromY: 770, // desde aquí hay brazos (más arriba solo hay cuello)
+  maxChroma: 26,
+  lumRef: 238,
+  lineLo: 90,
+  lineSpan: 60,
+  stripeX0: 150,
+  stripeW: 110,
+};
+const kitCache = new Map<string, HTMLCanvasElement>();
+
+function kitBase(img: HTMLImageElement, url: string, kit: PortraitKit): HTMLCanvasElement {
+  const stripes = kit.estilo === 'rayas';
+  const key = `${url}|${kit.estilo}|${kit.color1}|${stripes ? kit.color2 : ''}`;
+  const hit = kitCache.get(key);
+  if (hit) return hit;
+
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  const ctx = c.getContext('2d')!;
+  ctx.drawImage(img, 0, 0);
+  const data = ctx.getImageData(0, 0, c.width, c.height);
+  const d = data.data;
+  const w = c.width;
+  const k = c.width / CANVAS; // por si la base no fuera de 1024
+  const a1 = hexToRgb(kit.color1);
+  const a2 = hexToRgb(kit.color2);
+  const colorEn = (x: number) =>
+    stripes && Math.floor((x / k - KIT.stripeX0) / KIT.stripeW) % 2 !== 0 ? a2 : a1;
+  const lumAt = (i: number) => 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+  const chromaAt = (i: number) => Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]);
+
+  // 1) Mangas: piel que queda fuera de la prenda (a la izquierda del primer píxel de tela y a la derecha del último)
+  const sleeve: number[] = [];
+  for (let y = Math.floor(KIT.sleeveFromY * k); y < c.height; y++) {
+    let xl = -1;
+    let xr = -1;
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (d[i + 3] > 0 && chromaAt(i) <= KIT.maxChroma && lumAt(i) >= 150) {
+        if (xl < 0) xl = x;
+        xr = x;
+      }
+    }
+    if (xl < 0) continue;
+    for (let x = 0; x < w; x++) {
+      if (x >= xl && x <= xr) continue;
+      const i = (y * w + x) * 4;
+      if (d[i + 3] > 0 && chromaAt(i) > KIT.maxChroma) sleeve.push(i);
+    }
+  }
+  if (sleeve.length) {
+    // Luz de la piel (percentil 75) como referencia: así las sombras del brazo se conservan en cualquier tono
+    const lums = sleeve.map(lumAt).sort((p, q) => p - q);
+    const ref = Math.max(1, lums[Math.floor(lums.length * 0.75)]);
+    for (const i of sleeve) {
+      const f = Math.min(1.05, lumAt(i) / ref);
+      const col = colorEn((i / 4) % w);
+      d[i] = Math.min(255, col[0] * f);
+      d[i + 1] = Math.min(255, col[1] * f);
+      d[i + 2] = Math.min(255, col[2] * f);
+    }
+  }
+
+  // 2) Cuerpo: la camiseta blanca pasa al color del club
+  for (let y = Math.floor(KIT.fromY * k); y < c.height; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (d[i + 3] === 0) continue;
+      const r = d[i];
+      const g = d[i + 1];
+      const b = d[i + 2];
+      if (Math.max(r, g, b) - Math.min(r, g, b) > KIT.maxChroma) continue; // piel u otros colores
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const mix = Math.min(1, Math.max(0, (lum - KIT.lineLo) / KIT.lineSpan)); // las líneas oscuras no se tocan
+      if (mix <= 0) continue;
+      const f = Math.min(1.05, lum / KIT.lumRef);
+      const col = colorEn(x);
+      d[i] = r + (Math.min(255, col[0] * f) - r) * mix;
+      d[i + 1] = g + (Math.min(255, col[1] * f) - g) * mix;
+      d[i + 2] = b + (Math.min(255, col[2] * f) - b) * mix;
+    }
+  }
+  ctx.putImageData(data, 0, 0);
+  kitCache.set(key, c);
+  return c;
+}
+
+// ---------- Escudo del club y L de Lifetime en el pecho ----------
+
+// Posición en el lienzo de 1024: la L de Lifetime a la izquierda del pecho y el escudo del club a la derecha
+const PECHO = {
+  marca: { cx: 300, cy: 938, size: 112 },
+  escudo: { cx: 724, cy: 938, size: 140 },
+};
+const CREST_PX = 256; // resolución del escudo ya compuesto (se guarda en caché)
+const crestCache = new Map<string, HTMLCanvasElement>();
+
+// Pinta una imagen blanca con alfa (máscara) del color pedido, ajustada al cuadrado (como mask-size: contain)
+function maskColor(img: HTMLImageElement, color: string, box: number, x = 0, y = 0, out?: CanvasRenderingContext2D) {
+  const t = document.createElement('canvas');
+  t.width = box;
+  t.height = box;
+  const tc = t.getContext('2d')!;
+  const s = Math.min(box / img.naturalWidth, box / img.naturalHeight);
+  const w = img.naturalWidth * s;
+  const h = img.naturalHeight * s;
+  tc.drawImage(img, (box - w) / 2, (box - h) / 2, w, h);
+  tc.globalCompositeOperation = 'source-in';
+  tc.fillStyle = color;
+  tc.fillRect(0, 0, box, box);
+  if (out) out.drawImage(t, x, y);
+  return t;
+}
+
+async function loadCrest(e: EscudoData): Promise<HTMLCanvasElement | null> {
+  const key = [e.forma, e.simbolo, e.colorFondo, e.colorSimbolo, e.colorBorde ?? ''].join('|');
+  const hit = crestCache.get(key);
+  if (hit) return hit;
+  try {
+    const [fRel, fLin, sRel, sLin] = await Promise.all([
+      loadImage(urlForma(e.forma, 'relleno')),
+      loadImage(urlForma(e.forma, 'lineas')),
+      loadImage(urlSimbolo(e.simbolo, 'relleno')),
+      loadImage(urlSimbolo(e.simbolo, 'lineas')),
+    ]);
+    const forma = formaDe(e.forma);
+    const lado = Math.min(0.56, forma.d * 0.6); // igual que Escudo.tsx
+    const box = CREST_PX;
+    const c = document.createElement('canvas');
+    c.width = box;
+    c.height = box;
+    const ctx = c.getContext('2d')!;
+    maskColor(fRel, e.colorFondo, box, 0, 0, ctx);
+    maskColor(fLin, e.colorBorde ?? bordeAuto(e.colorFondo), box, 0, 0, ctx);
+    const sb = Math.round(lado * box);
+    const sx = Math.round((forma.cx - lado / 2) * box);
+    const sy = Math.round((forma.cy - lado / 2) * box);
+    maskColor(sRel, e.colorSimbolo, sb, sx, sy, ctx);
+    maskColor(sLin, bordeAuto(e.colorSimbolo), sb, sx, sy, ctx);
+    crestCache.set(key, c);
+    return c;
+  } catch (err) {
+    console.warn(err);
+    return null;
+  }
+}
+
+// La "L" de Lifetime (misma que MarcaLifetime en Camiseta.tsx, viewBox 40 x 46)
+const L_ESCUDO = new Path2D('M4 3h32v22c0 10-9 16-16 19C13 41 4 35 4 25Z');
+const L_LETRA = new Path2D('M14.5 11h5v18h10v5h-15Z');
+
+function drawMarcaLifetime(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number) {
+  const s = size / 46; // el alto manda
+  ctx.save();
+  ctx.translate(cx - 20 * s, cy - 23 * s);
+  ctx.scale(s, s);
+  ctx.fillStyle = '#12203f';
+  ctx.fill(L_ESCUDO);
+  ctx.lineWidth = 3;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#e5b93c';
+  ctx.stroke(L_ESCUDO);
+  ctx.fillStyle = '#fbd157';
+  ctx.fill(L_LETRA);
+  ctx.restore();
+}
+
 // ---------- Dibujo ----------
 
 function indexFor(spec: PortraitSpec, layer: 'base' | PieceLayer): number | null {
@@ -191,6 +379,7 @@ export async function drawPortrait(
   ctx: CanvasRenderingContext2D,
   spec: PortraitSpec,
   size: number = CANVAS,
+  kit?: PortraitKit,
 ): Promise<void> {
   const k = size / CANVAS;
 
@@ -209,6 +398,7 @@ export async function drawPortrait(
   });
   const loaded = await Promise.all(jobs);
   const base = loaded.find((it) => it && it.layer === 'base');
+  const crest = kit?.escudo ? await loadCrest(kit.escudo) : null;
 
   ctx.clearRect(0, 0, size, size);
   ctx.imageSmoothingEnabled = true;
@@ -247,8 +437,16 @@ export async function drawPortrait(
       ctx.drawImage(img, 0, 0, size, size);
       ctx.globalAlpha = 1;
     } else {
-      // base: lienzo completo
-      ctx.drawImage(img, 0, 0, size, size);
+      // base: lienzo completo (con la camiseta del club si el jugador pertenece a él)
+      ctx.drawImage(kit ? kitBase(img, url, kit) : img, 0, 0, size, size);
+      if (kit) {
+        // La L de Lifetime a la izquierda del pecho y el escudo del club a la derecha
+        if (crest) {
+          const E = PECHO.escudo;
+          ctx.drawImage(crest, (E.cx - E.size / 2) * k, (E.cy - E.size / 2) * k, E.size * k, E.size * k);
+        }
+        drawMarcaLifetime(ctx, PECHO.marca.cx * k, PECHO.marca.cy * k, PECHO.marca.size * k);
+      }
     }
   }
 }
