@@ -51,13 +51,15 @@ function persistClub(club: Club): void {
   }
 }
 
-export default function App() {
+export default function App({ onExitToMenu }: { onExitToMenu?: () => void }) {
   // Si la partida guardada es de una versión vieja (el mundo cambió), el club arranca de cero con su presupuesto inicial
   const [club, setClub] = useState<Club | null>(() => {
     const saved = loadClub()
     return saved && !hasCompatibleSave() ? { ...saved, budget: START_BUDGET } : saved
   })
-  const [game, setGame] = useState<GameState>(loadGame)
+  // Si hay que crear una partida nueva (guardado viejo o dañado), se crea en la liga de tu club, no en España
+  const clubLeague = club?.leagueId
+  const [game, setGame] = useState<GameState>(() => loadGame(isLeagueId(clubLeague) ? clubLeague : undefined))
   const [section, setSection] = useState<SectionId>('inicio')
   const [moreOpen, setMoreOpen] = useState(false)
 
@@ -225,7 +227,7 @@ export default function App() {
     window.scrollTo(0, 0)
   }
 
-  if (!club) return <CreateClub onCreate={handleCreate} />
+  if (!club) return <CreateClub onCreate={handleCreate} onBack={onExitToMenu} />
 
   const pendingNotices = game.notices.filter((n) => game.answers[n.id] === undefined).length
 
@@ -280,7 +282,7 @@ export default function App() {
       <div className="main">
         <div className="head">
           <TopBar club={club} game={game} onBudget={() => handleSelect('finanzas')} onMenu={() => setMoreOpen(true)} />
-          <Sidebar current={section} onSelect={handleSelect} onReset={handleReset} />
+          <Sidebar current={section} onSelect={handleSelect} onReset={handleReset} onMenu={onExitToMenu} />
         </div>
         <main className="content">{renderSection(club)}</main>
       </div>
@@ -293,7 +295,7 @@ export default function App() {
         />
       )}
       <MobileNav current={section} onSelect={handleSelect} />
-      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} onSelect={handleSelect} onReset={handleReset} />
+      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} onSelect={handleSelect} onReset={handleReset} onMenu={onExitToMenu} />
     </div>
     </ClubKitProvider>
   )

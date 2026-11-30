@@ -7,11 +7,13 @@ import Escudo from './Escudo'
 import Camiseta from './Camiseta'
 import { FORMAS, SIMBOLOS } from './crestAssets'
 import { CONTRASTE_MIN, ajustarContraste, contraste } from './colorUtils'
+import Button from './Button'
 import { LEAGUES, LEAGUE_IDS, DEFAULT_LEAGUE, leagueDef } from './leagues'
 import type { LeagueId } from './leagues'
 
 interface Props {
   onCreate: (club: Club) => void
+  onBack?: () => void // vuelve al menú principal
 }
 
 const PALETA: { nombre: string; hex: string }[] = [
@@ -83,7 +85,7 @@ function Paleta({ valor, onPick, bloquear }: PaletaProps) {
   )
 }
 
-export default function CreateClub({ onCreate }: Props) {
+export default function CreateClub({ onCreate, onBack }: Props) {
   const [leagueId, setLeagueId] = useState<LeagueId>(DEFAULT_LEAGUE)
   const league = leagueDef(leagueId)
   const [name, setName] = useState('')
@@ -167,6 +169,11 @@ export default function CreateClub({ onCreate }: Props) {
 
   return (
     <div className="screen">
+      {onBack && (
+        <Button variant="secondary" size="sm" onClick={onBack} style={{ marginBottom: 12 }}>
+          ← Menú principal
+        </Button>
+      )}
       <h1>Crea tu club</h1>
       <p className="subtitle">Empiezas desde abajo. El resto del camino lo escribes tú.</p>
 

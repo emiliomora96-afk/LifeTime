@@ -263,13 +263,19 @@ function ensureDomestic(game: GameState): GameState {
   return { ...game, domestic: playDomesticSeason(game.league, mixSeed(game.seed, game.season, 4242), game.season) }
 }
 
-export function loadGame(): GameState {
+// fallbackLeague: la liga del club guardado. Si la partida guardada falta, está dañada o es de una versión vieja,
+// la partida nueva se crea en esa liga (y no en España), para que el club y su liga no se separen.
+export function loadGame(fallbackLeague?: LeagueId): GameState {
+  let leagueId: LeagueId = fallbackLeague ?? DEFAULT_LEAGUE
   try {
     const raw = localStorage.getItem(GAME_KEY)
-    if (!raw) return initialGame()
-    return parseGame(JSON.parse(raw)) ?? initialGame()
+    if (!raw) return initialGame(undefined, leagueId)
+    const saved = JSON.parse(raw) as unknown
+    const savedLeague = (saved as Partial<GameState> | null)?.leagueId
+    if (fallbackLeague === undefined && isLeagueId(savedLeague)) leagueId = savedLeague
+    return parseGame(saved) ?? initialGame(undefined, leagueId)
   } catch {
-    return initialGame()
+    return initialGame(undefined, leagueId)
   }
 }
 
@@ -325,7 +331,7 @@ function nextBase(game: GameState): GameState {
   // Fin de la temporada
   const outcome = userSeasonResult(game.league)
   // Quién juega Europa la temporada siguiente, según la posición final en 1.ª división
-  const europe = buildEuropeFromLeague(game.league, game.season + 1, mixSeed(game.seed, game.season, 888))
+  const europe = buildEuropeFromLeague(game.league, game.season + 1, mixSeed(game.seed, game.season, 888), game.seed)
   const euro =
     clRecord(game.champions, game.season) ??
     (game.tournament && game.tournament.season === game.season ? euroRecord(game.tournament) : null)

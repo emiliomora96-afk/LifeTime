@@ -10,6 +10,7 @@ import type { Rng } from './rng'
 import { clamp, createRng, mixSeed, pickWeighted, poisson, shuffle } from './rng'
 import type { Position } from './sample'
 import { placeholderSquad, squadStrength } from './squads'
+import { worldClubSquad } from './worldLeagues'
 
 /* ==========================================================================
    Paso 9: torneo europeo
@@ -181,7 +182,9 @@ export function findLeagueTeam(league: LeagueState, id: number): SimTeam | undef
   return league.divisions[1].teams.find((t) => t.id === id) ?? league.divisions[2].teams.find((t) => t.id === id)
 }
 
-function buildTeams(entrants: Entrant[], league: LeagueState, rng: Rng): Map<string, SimTeam> {
+// worldSeed: la semilla de la partida. Con ella, los clubes de las otras ligas juegan con la plantilla real de su liga (worldLeagues.ts);
+// sin ella (o si el club es de Portugal o Países Bajos) se inventa una plantilla de su nivel.
+function buildTeams(entrants: Entrant[], league: LeagueState, rng: Rng, worldSeed?: number, season?: number): Map<string, SimTeam> {
   const teams = new Map<string, SimTeam>()
   const userTeam = getUserTeam(league)
   entrants.forEach((e, i) => {
@@ -194,7 +197,8 @@ function buildTeams(entrants: Entrant[], league: LeagueState, rng: Rng): Map<str
     } else if (esp) {
       team = { ...esp, id, name: e.name, form: 0, tactic: 'equilibrada' }
     } else {
-      const squad = placeholderSquad(id, e.level, rng, poolFor(e.country))
+      const real = worldSeed !== undefined && season !== undefined ? worldClubSquad(worldSeed, season, e.name, e.level) : null
+      const squad = real ?? placeholderSquad(id, e.level, rng, poolFor(e.country))
       team = { id, name: e.name, level: e.level, strength: squadStrength(squad), form: 0, tactic: 'equilibrada', squad }
     }
     teams.set(e.id, team)
@@ -469,12 +473,13 @@ export function simulateTournament(
   league: LeagueState,
   seed: number,
   season: number,
+  worldSeed?: number,
 ): Tournament {
   if (entrants.length !== FIELD_SIZE) {
     throw new Error(`El torneo necesita ${FIELD_SIZE} clubes y tiene ${entrants.length}`)
   }
   const rng = createRng(seed)
-  const teams = buildTeams(entrants, league, rng)
+  const teams = buildTeams(entrants, league, rng, worldSeed, season)
   const byId = new Map(entrants.map((e) => [e.id, e]))
   const entrantOfNum = new Map<number, string>()
   teams.forEach((t, id) => entrantOfNum.set(t.id, id))
@@ -559,7 +564,7 @@ export function playEuropeSeason(game: {
       if (comp.id === 'champions' && game.clChampion) champions.champions = game.clChampion
       return
     }
-    const t = simulateTournament(comp.id, field, game.league, mixSeed(game.seed, game.season, 4242, i), game.season)
+    const t = simulateTournament(comp.id, field, game.league, mixSeed(game.seed, game.season, 4242, i), game.season, game.seed)
     champions[comp.id] = t.entrants.find((e) => e.id === t.champion) as Entrant
     played.set(comp.id, t)
   })

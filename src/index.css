@@ -102,6 +102,7 @@ dd { margin: 0; text-align: right; }
 }
 .nav-reset em { font-style: normal; }
 .nav-reset:hover { color: #f87171; border-color: #f87171; }
+.nav-reset.nav-home:hover { color: #e8b84a; border-color: #e8b84a; }
 .subnav {
   display: flex; gap: 4px; padding: 0 20px; overflow-x: auto; scrollbar-width: none;
   background: var(--bg); border-top: 1px solid var(--border);

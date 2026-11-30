@@ -14,6 +14,7 @@ interface Props {
   onClose: () => void
   onSelect: (id: SectionId) => void
   onReset: () => void
+  onMenu?: () => void
 }
 
 const LINKS: { id: SectionId; icon: string; label: string; note: string; accent: string }[] = [
@@ -25,7 +26,7 @@ const LINKS: { id: SectionId; icon: string; label: string; note: string; accent:
 ]
 
 // Hoja desde abajo con las secciones que no caben en la barra inferior (solo móvil).
-export default function MoreSheet({ open, onClose, onSelect, onReset }: Props) {
+export default function MoreSheet({ open, onClose, onSelect, onReset, onMenu }: Props) {
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
@@ -63,6 +64,19 @@ export default function MoreSheet({ open, onClose, onSelect, onReset }: Props) {
             </li>
           ))}
         </ul>
+        {onMenu && (
+          <Button
+            variant="secondary"
+            block
+            icon="🏠"
+            onClick={() => {
+              onClose()
+              onMenu()
+            }}
+          >
+            Menú principal
+          </Button>
+        )}
         <Button
           variant="danger"
           block

@@ -6,10 +6,11 @@ interface Props {
   current: SectionId
   onSelect: (id: SectionId) => void
   onReset: () => void
+  onMenu?: () => void
 }
 
 // Menú horizontal, justo encima del contenido. Equipo, Competición y Club agrupan sus secciones en subpestañas.
-export default function Sidebar({ current, onSelect, onReset }: Props) {
+export default function Sidebar({ current, onSelect, onReset, onMenu }: Props) {
   const group = menuOf(current)
   // Al volver a una entrada se abre la última subpestaña que se estaba usando
   const last = useRef<Record<string, SectionId>>({})
@@ -38,6 +39,12 @@ export default function Sidebar({ current, onSelect, onReset }: Props) {
             </button>
           ))}
         </div>
+        {onMenu && (
+          <button type="button" className="nav-reset nav-home" title="Menú principal" onClick={onMenu}>
+            <span>🏠</span>
+            <em>Menú</em>
+          </button>
+        )}
         <button type="button" className="nav-reset" title="Nueva partida" onClick={handleReset}>
           <span>🗑️</span>
           <em>Nueva partida</em>

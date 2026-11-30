@@ -24,12 +24,12 @@ export const BALON = {
   short: 'Balón de Oro',
 
   // Puntos por los títulos del club. Se suman todos los que ganó el club del jugador esa temporada.
-  titles: { champions: 30, liga: 20, copa: 15, supercopa: 15 },
+  titles: { champions: 18, liga: 12, copa: 5, supercopa: 3 }, // antes 30/20/15/15 (hasta 80 pts, más que el 1.º del ranking): ahora hasta 38
   // Para cobrar los puntos de títulos: haber sido titular en al menos esta parte de los partidos de liga de su club
   minShare: 0.4,
 
   // Puntos por el ranking de rendimiento personal (1.º, 2.º, 3.º...). Del 11.º en adelante: 0
-  rankPoints: [60, 50, 41, 33, 26, 20, 15, 10, 6, 3],
+  rankPoints: [70, 55, 44, 35, 27, 20, 14, 9, 5, 2], // antes [60, 50, 41, ...]: más premio al rendimiento individual
 
   // Rendimiento: goles y asistencias (la Champions vale más), vallas invictas para defensas y porteros, y un extra por valoración
   championsMult: 1.5, // un gol o una asistencia en la Champions vale esto frente a uno de liga

@@ -3,7 +3,8 @@ import { LEAGUES, LEAGUE_IDS } from './leagues'
 import type { LeagueId } from './leagues'
 import { setActiveLeague } from './activeLeague'
 import { USER_ID, createLeague, simulateLeague } from './engine'
-import { advance, initialGame, parseGame } from './game'
+import { GAME_KEY, advance, initialGame, loadGame, parseGame } from './game'
+import { activeLeagueId } from './activeLeague'
 import { playDomesticSeason } from './domestic'
 import { buildEuropeFromLeague, rankedFirstDivision } from './europe'
 
@@ -108,5 +109,41 @@ describe('partidas viejas', () => {
     delete old.leagueId
     setActiveLeague('fra')
     expect(parseGame(old)?.leagueId).toBe('esp')
+  })
+})
+
+describe('cargar la partida no cambia la liga de tu club', () => {
+  const store: Record<string, string> = {}
+  const g = globalThis as unknown as { localStorage?: unknown }
+  const saved = g.localStorage
+  const fake = { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => void (store[k] = v), removeItem: (k: string) => void delete store[k] }
+  afterEach(() => {
+    g.localStorage = saved
+    for (const k of Object.keys(store)) delete store[k]
+  })
+
+  it('una partida de Italia guardada de una versión vieja vuelve a empezar en Italia, no en España', () => {
+    g.localStorage = fake
+    const old = initialGame(undefined, 'ita') as unknown as { league: { v: number } }
+    old.league.v = 0 // versión anterior: ya no es compatible
+    store[GAME_KEY] = JSON.stringify(old)
+    const loaded = loadGame()
+    expect(loaded.leagueId).toBe('ita')
+    expect(activeLeagueId()).toBe('ita')
+  })
+
+  it('sin partida guardada, se crea en la liga del club que se le indica', () => {
+    g.localStorage = fake
+    for (const id of LEAGUE_IDS) {
+      expect(loadGame(id).leagueId).toBe(id)
+      expect(activeLeagueId()).toBe(id)
+    }
+  })
+
+  it('una partida guardada y compatible conserva su liga', () => {
+    g.localStorage = fake
+    store[GAME_KEY] = JSON.stringify(initialGame(undefined, 'fra'))
+    expect(loadGame().leagueId).toBe('fra')
+    expect(activeLeagueId()).toBe('fra')
   })
 })

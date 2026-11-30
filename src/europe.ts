@@ -5,6 +5,8 @@ import { clamp, createRng, normal } from './rng'
 import { activeLeague } from './activeLeague'
 import { LEAGUES, LEAGUE_IDS } from './leagues'
 import type { LeagueDef } from './leagues'
+import { ROUNDS } from './engine'
+import { worldClubByName, worldSeason } from './worldLeagues'
 
 /* ---------- Competiciones europeas (todo configurable aquí) ---------- */
 // La Lifetime Champions League tiene formato propio (36 clubes, fase de liga y eliminatorias: champions.ts).
@@ -50,6 +52,10 @@ export function qualifyFor(position: number): EuropeId | null {
 }
 
 export const QUALIFIED_POSITIONS = EUROPE.reduce((n, c) => n + c.positions.length, 0)
+
+// Las plazas que no se ganan por posición (la Champions tiene 36 clubes y las 5 ligas dan 20) se completan con los
+// clubes que quedaron justo detrás de los clasificados (hasta este puesto de la 1.ª división de cada liga) y con clubes de Portugal y Países Bajos.
+export const WILDCARD_LAST_POSITION = 10
 
 /* ---------- Clubes participantes ---------- */
 export interface Entrant {
@@ -105,13 +111,26 @@ interface ClubSeed {
 }
 
 // Todos los clubes posibles, de mejor a peor este año. Sirven para repartir sin repetir ninguno.
-function clubPool(rng: Rng, home: LeagueDef): ClubSeed[] {
+function clubPool(rng: Rng, home: LeagueDef, foreign: ForeignLeagueTable[] = []): ClubSeed[] {
   const all: ClubSeed[] = []
+  // Con la clasificación real de las otras ligas: los clasificados por posición ya tienen plaza y no entran como invitados,
+  // solo optan a plaza libre los que quedaron justo detrás, y se valoran por el nivel real de su plantilla (no por su nivel base de partida).
+  const skip = new Set<string>()
+  const realLevel = new Map<string, number>()
+  for (const f of foreign) {
+    f.ranked.forEach((c, i) => {
+      // Ya clasificados por posición, o demasiado abajo en su liga para optar a una plaza libre
+      if (i < QUALIFIED_POSITIONS || i >= WILDCARD_LAST_POSITION) skip.add(c.name)
+      realLevel.set(c.name, c.level)
+    })
+  }
   for (const id of LEAGUE_IDS) {
     if (id === home.id) continue
     const league = LEAGUES[id]
     for (const club of league.div1) {
-      all.push({ name: club.name, country: league.code, colors: club.colors, score: club.base + normal(rng) * 2.5 })
+      const noise = normal(rng) * 2.5 // se tira siempre, aunque el club esté ya clasificado: así la semilla reparte igual
+      if (skip.has(club.name)) continue
+      all.push({ name: club.name, country: league.code, colors: club.colors, score: realLevel.get(club.name) ?? club.base + noise })
     }
   }
   for (const country of COUNTRIES) {
@@ -154,18 +173,63 @@ function homeEntrant(t: SimTeam, country: string): Entrant {
   }
 }
 
+/* ---------- Clasificación real de las otras ligas ---------- */
+// Las otras cuatro ligas se juegan enteras de fondo (worldLeagues.ts). Aquí llega cómo terminó cada una:
+// los clubes de cada país clasifican a Europa por su posición final, igual que los de tu liga.
+export interface ForeignClub {
+  name: string
+  colors: [string, string]
+  level: number // fuerza real de su plantilla al cerrar la temporada
+}
+export interface ForeignLeagueTable {
+  country: string // código del país (ING, ITA, ALE, FRA...)
+  ranked: ForeignClub[] // 1.ª división ordenada por la posición final
+}
+
+// Cómo terminaron las otras ligas la temporada anterior a `season` (la que acaba de cerrarse)
+export function foreignTables(worldSeed: number, season: number, home: LeagueDef = activeLeague()): ForeignLeagueTable[] {
+  return worldSeason(worldSeed, season - 1, ROUNDS, home.id).map((w) => {
+    const div = w.league.divisions[1]
+    const byId = new Map(div.teams.map((t) => [t.id, t]))
+    const ranked = computeTable(div).flatMap((r) => {
+      const t = byId.get(r.id)
+      return t ? [{ name: t.name, colors: t.colors ?? PALETTE[0], level: t.strength }] : []
+    })
+    return { country: w.def.code, ranked }
+  })
+}
+
 // ranked: los equipos de 1.ª división en orden de clasificación final
-export function buildEurope(ranked: SimTeam[], season: number, seed: number, home: LeagueDef = activeLeague()): EuropeSeason {
+// foreign: cómo terminaron las otras ligas. Si se da, sus clubes clasifican por su posición real; si no, se reparten como invitados.
+export function buildEurope(
+  ranked: SimTeam[],
+  season: number,
+  seed: number,
+  home: LeagueDef = activeLeague(),
+  foreign: ForeignLeagueTable[] = [],
+): EuropeSeason {
   const rng = createRng(seed)
-  const pool = clubPool(rng, home)
+  const pool = clubPool(rng, home, foreign)
   const fields = {} as Record<EuropeId, Entrant[]>
   let user: EuropeId | null = null
 
   for (const comp of EUROPE) {
     const local = ranked.filter((_, i) => qualifyFor(i + 1) === comp.id).map((t) => homeEntrant(t, home.code))
     if (local.some((e) => e.user)) user = comp.id
-    const needed = Math.max(0, comp.fieldSize - local.length)
-    // Los invitados de cada competición son los mejores clubes que quedan: la Champions se lleva a los más fuertes
+    // Los de las otras ligas que ganaron su plaza en el campo, por su posición final
+    const earned: Entrant[] = foreign.flatMap((f) =>
+      f.ranked
+        .filter((_, i) => qualifyFor(i + 1) === comp.id)
+        .map((c) => ({
+          id: `eu-${comp.id}-${f.country}-${c.name}`,
+          name: c.name,
+          country: f.country,
+          level: Math.round(clamp(c.level, 62, 90) * 10) / 10,
+          colors: c.colors,
+        })),
+    )
+    const needed = Math.max(0, comp.fieldSize - local.length - earned.length)
+    // Las plazas que quedan libres van a los mejores clubes restantes: la Champions se lleva a los más fuertes
     const chosen = pool.splice(0, needed)
     const mean = chosen.length > 0 ? chosen.reduce((n, c) => n + c.score, 0) / chosen.length : 0
     const invited: Entrant[] = chosen.map((c, i) => ({
@@ -176,13 +240,16 @@ export function buildEurope(ranked: SimTeam[], season: number, seed: number, hom
       level: Math.round(clamp(comp.invitedLevel + (c.score - mean) * 0.9 + normal(rng) * 0.5, 62, 88) * 10) / 10,
       colors: c.colors,
     }))
-    fields[comp.id] = [...local, ...invited].sort((a, b) => b.level - a.level)
+    fields[comp.id] = [...local, ...earned, ...invited].sort((a, b) => b.level - a.level)
   }
   return { season, user, fields }
 }
 
-export function buildEuropeFromLeague(league: LeagueState, season: number, seed: number): EuropeSeason {
-  return buildEurope(rankedFirstDivision(league), season, seed)
+// worldSeed: la semilla de la partida. Con ella, las otras ligas aportan sus clasificados reales (hay que pasarla siempre en el juego).
+export function buildEuropeFromLeague(league: LeagueState, season: number, seed: number, worldSeed?: number): EuropeSeason {
+  const home = activeLeague()
+  const foreign = worldSeed === undefined ? [] : foreignTables(worldSeed, season, home)
+  return buildEurope(rankedFirstDivision(league), season, seed, home, foreign)
 }
 
 /* ---------- Para mostrar en pantalla ---------- */
