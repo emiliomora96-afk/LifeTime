@@ -8,3 +8,140 @@
 .academy-info > div { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; font-size: 0.85rem; }
 .academy-info strong { display: block; font-size: 1.05rem; }
 .tag.last { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+
+/* ---------- Categoría del club (F a S) y negociación ---------- */
+.tier-card { display: flex; gap: 14px; align-items: center; }
+.tier-badge { width: 56px; height: 56px; border-radius: 14px; display: grid; place-items: center; font-size: 1.8rem; font-weight: 800; background: #334155; color: #f8fafc; flex: none; }
+.tier-badge[data-tier='E'] { background: #475569; }
+.tier-badge[data-tier='D'] { background: #166534; }
+.tier-badge[data-tier='C'] { background: #0e7490; }
+.tier-badge[data-tier='B'] { background: #1d4ed8; }
+.tier-badge[data-tier='A'] { background: #7c3aed; }
+.tier-badge[data-tier='S'] { background: linear-gradient(135deg, #f59e0b, #ef4444); }
+.tier-bar { height: 6px; border-radius: 4px; background: var(--border); margin: 6px 0; overflow: hidden; }
+.tier-bar span { display: block; height: 100%; background: #22c55e; }
+.tier-chip { display: inline-block; min-width: 24px; text-align: center; padding: 1px 6px; border-radius: 6px; font-weight: 700; background: #334155; color: #f8fafc; }
+.tier-chip[data-tier='D'] { background: #166534; }
+.tier-chip[data-tier='C'] { background: #0e7490; }
+.tier-chip[data-tier='B'] { background: #1d4ed8; }
+.tier-chip[data-tier='A'] { background: #7c3aed; }
+.tier-chip[data-tier='S'] { background: linear-gradient(135deg, #f59e0b, #ef4444); }
+
+/* ---------- Pantalla de negociación (móvil primero) ---------- */
+.neg-screen { position: fixed; inset: 0; z-index: 100; display: flex; background: var(--bg); }
+.neg-sheet { display: flex; flex-direction: column; width: 100%; height: 100vh; height: 100dvh; background: var(--bg); }
+.neg-top { flex: none; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 8px; border-bottom: 1px solid var(--border); background: var(--panel); }
+.neg-back { justify-self: start; min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border); background: transparent; color: var(--text); font-size: 0.95rem; cursor: pointer; }
+.neg-title { font-size: 1rem; }
+.neg-pips { justify-self: end; display: flex; gap: 6px; }
+.neg-pips span { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--border); }
+.neg-pips span.used { background: var(--muted); border-color: var(--muted); }
+.neg-pips span.now { border-color: var(--accent); background: var(--accent); }
+.neg-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px; display: flex; flex-direction: column; gap: 14px; }
+
+.neg-hero { display: grid; grid-template-columns: clamp(118px, 38vw, 190px) 1fr; grid-template-areas: 'photo id' 'pot pot' 'stats stats'; gap: 12px; align-items: start; background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 12px; position: relative; }
+.neg-hero::before { content: ''; position: absolute; inset: 0; border-radius: 16px; background: radial-gradient(circle at 20% 0%, color-mix(in srgb, var(--aura-c) 28%, transparent), transparent 60%); pointer-events: none; }
+.neg-hero > * { position: relative; }
+.neg-portrait { grid-area: photo; width: 100%; aspect-ratio: 1; }
+.neg-id { grid-area: id; display: flex; flex-direction: column; min-width: 0; gap: 2px; padding-right: 58px; }
+.neg-first { font-size: 0.85rem; color: var(--muted); }
+.neg-last { font-size: clamp(1.2rem, 5.5vw, 1.7rem); line-height: 1.1; overflow-wrap: break-word; }
+.neg-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; font-size: 0.8rem; color: var(--muted); }
+.neg-club { margin-top: 8px; font-size: 0.9rem; overflow-wrap: anywhere; }
+.neg-club small { display: block; color: var(--muted); }
+.neg-val { position: absolute; top: 12px; right: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 52px; height: 52px; border: 3px solid; border-radius: 50%; font-size: 1.4rem; font-weight: 800; line-height: 1; background: rgba(0, 0, 0, 0.25); }
+.neg-val small { font-size: 0.5rem; letter-spacing: 0.08em; margin-top: 2px; color: var(--muted); }
+.neg-pot { grid-area: pot; }
+.neg-pot-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 0.85rem; color: var(--muted); }
+.neg-pot-head strong { font-size: 1.1rem; color: var(--text); }
+.neg-bar { position: relative; height: 10px; margin-top: 8px; background: var(--bg); border-radius: 99px; overflow: hidden; }
+.neg-band { position: absolute; top: 0; bottom: 0; background: rgba(59, 130, 246, 0.45); border-radius: 99px; }
+.neg-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px; opacity: 0.9; }
+.neg-stats { grid-area: stats; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0; }
+.neg-stats > div { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 7px 8px; min-width: 0; }
+.neg-stats dt { font-size: 0.62rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.neg-stats dd { margin: 2px 0 0; font-weight: 600; font-size: 0.85rem; text-align: left; white-space: nowrap; }
+
+.neg-deal { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.neg-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.neg-tiles > div { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px; min-width: 0; }
+.neg-tiles > div.main { border-color: var(--accent); }
+.neg-tiles > div:last-child { grid-column: 1 / -1; }
+.neg-tiles > div.ok { border-color: #166534; }
+.neg-tiles > div.bad { border-color: #7f1d1d; }
+.neg-tiles small { display: block; color: var(--muted); font-size: 0.72rem; margin-bottom: 2px; }
+.neg-tiles strong { font-size: 1.15rem; overflow-wrap: anywhere; }
+.neg-vs { font-size: 0.8rem; font-weight: 500; color: var(--muted); }
+.neg-note { margin: 0; padding: 8px 10px; border-radius: 10px; font-size: 0.85rem; }
+.neg-note.good { background: rgba(34, 197, 94, 0.12); color: #86efac; }
+.neg-note.warn { background: rgba(245, 158, 11, 0.12); color: #fcd34d; }
+
+.neg-chat { display: flex; flex-direction: column; gap: 8px; max-height: 38vh; overflow-y: auto; padding: 2px; }
+.neg-msg { display: flex; align-items: flex-end; gap: 8px; animation: neg-in 0.25s ease-out; }
+.neg-msg p { margin: 0; padding: 9px 12px; border-radius: 14px; font-size: 0.92rem; max-width: 82%; overflow-wrap: anywhere; }
+.neg-msg.player p { background: var(--panel); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+.neg-msg.me { justify-content: flex-end; }
+.neg-msg.me p { background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+.neg-msg .chip-face { width: 34px; height: 34px; flex: none; }
+@keyframes neg-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .neg-msg { animation: none; } }
+
+.neg-result { display: flex; flex-direction: column; gap: 2px; padding: 12px; border-radius: 12px; font-size: 0.9rem; }
+.neg-result.good { background: rgba(34, 197, 94, 0.14); border: 1px solid #166534; color: #bbf7d0; }
+.neg-result.bad { background: rgba(239, 68, 68, 0.12); border: 1px solid #7f1d1d; color: #fecaca; }
+.neg-result strong { font-size: 1.05rem; }
+
+.neg-offer { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.neg-offer-head { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; font-size: 0.8rem; color: var(--muted); }
+.neg-amount { text-align: center; font-size: clamp(1.6rem, 8vw, 2.2rem); font-weight: 800; line-height: 1.1; }
+.neg-amount.poor { color: #fca5a5; }
+.neg-slider { display: grid; grid-template-columns: 48px 1fr 48px; align-items: center; gap: 10px; }
+.neg-slider button { height: 48px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 1.5rem; cursor: pointer; }
+.neg-slider input[type='range'] { width: 100%; height: 40px; accent-color: var(--accent); }
+.neg-presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.neg-presets button { min-height: 42px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 0.85rem; cursor: pointer; }
+.neg-budget, .neg-hint { margin: 0; font-size: 0.8rem; color: var(--muted); }
+.neg-hint { font-size: 0.74rem; }
+
+.neg-actions { flex: none; display: flex; gap: 10px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--border); background: var(--panel); }
+.neg-btn { flex: 1; min-height: 50px; border-radius: 12px; border: 1px solid var(--border); font-size: 1rem; font-weight: 700; cursor: pointer; color: var(--text); background: var(--bg); }
+.neg-btn.primary { flex: 2; background: var(--accent); border-color: var(--accent); color: #fff; }
+.neg-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.neg-btn.ghost { color: #fca5a5; border-color: #7f1d1d; }
+
+/* En móvil la oferta se queda fija sobre los botones: siempre a la vista mientras lees al jugador */
+@media (max-width: 899px) and (orientation: portrait) {
+  .neg-deal { display: contents; }
+  .neg-offer { position: sticky; bottom: 0; z-index: 2; box-shadow: 0 -10px 18px rgba(0, 0, 0, 0.45); }
+}
+@media (max-width: 899px) and (orientation: portrait) and (max-height: 700px) {
+  .neg-hint { display: none; }
+  .neg-offer { gap: 6px; padding: 8px 10px; }
+  .neg-amount { font-size: 1.5rem; }
+  .neg-slider button { height: 40px; }
+  .neg-presets button { min-height: 36px; }
+}
+
+/* Pantallas anchas: panel centrado a dos columnas (jugador a la izquierda, mesa a la derecha) */
+@media (min-width: 900px) {
+  .neg-screen { align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.7); padding: 24px; }
+  .neg-sheet { width: min(1040px, 100%); height: auto; max-height: calc(100vh - 48px); border: 1px solid var(--border); border-radius: 18px; overflow: hidden; }
+  .neg-top { padding-top: 10px; }
+  .neg-body { flex-direction: row; align-items: flex-start; padding: 16px; gap: 18px; }
+  .neg-hero { flex: 0 0 340px; grid-template-columns: 1fr; grid-template-areas: 'photo' 'id' 'pot' 'stats'; }
+  .neg-portrait { width: 100%; max-width: 210px; margin: 0 auto; }
+  .neg-id { padding-right: 0; text-align: center; align-items: center; }
+  .neg-val { top: 14px; right: 14px; }
+  .neg-deal { flex: 1; }
+  .neg-chat { max-height: 30vh; }
+}
+/* Móviles pequeños o apaisados: la ficha del jugador se compacta */
+@media (max-width: 360px) { .neg-stats { grid-template-columns: 1fr 1fr; } .neg-presets button { font-size: 0.78rem; } }
+@media (max-height: 480px) and (orientation: landscape) and (max-width: 899px) {
+  .neg-body { flex-direction: row; align-items: flex-start; }
+  .neg-hero { flex: 0 0 46%; grid-template-columns: clamp(96px, 20vw, 150px) 1fr; }
+  .neg-last { font-size: 1.35rem; }
+  .neg-deal { flex: 1; }
+  .neg-chat { max-height: 24vh; }
+  .neg-offer { position: static; box-shadow: none; }
+}

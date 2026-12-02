@@ -185,6 +185,52 @@ export const AI_MARKET = {
 // Cada temporada que termina por debajo de afterPosition pierde round((prestigio - from) / divisor) puntos.
 export const PRESTIGE_FADE = { from: 40, afterPosition: 7, divisor: 25 }
 
+/* ---------- 5b. Categoría del club (F a S) por puntos ---------- */
+// Cada club tiene puntos de categoría. Cada 20 puntos sube un escalón: F (0-19), E (20-39), D, C, B, A y S (120+).
+// Los puntos se ganan con títulos al cerrar la temporada. El prestigio numérico de siempre (0-100) sigue mandando
+// en patrocinios y dinero: esto es solo la "categoría" que miran los jugadores al decidir si quieren venir.
+export const PRESTIGE_TIERS = {
+  labels: ['F', 'E', 'D', 'C', 'B', 'A', 'S'],
+  pointsPerTier: 20,
+  // Puntos con los que arranca un club = su prestigio (0-100) x esto. Los gigantes (70) empiezan en A, los modestos en F.
+  startFactor: 1.5,
+  // Puntos que se pierden cada temporada. 0 = los puntos solo suben
+  decayPerSeason: 0,
+  // Puntos por título (el campeón de cada liga cuenta solo en 1.ª división) y por clasificar a la Champions
+  titles: { liga: 5, copa: 5, supercopa: 2, champions: 15 },
+  // Puntos por ganarse el puesto en la Champions de la temporada siguiente (por la posición en liga)
+  qualify: { champions: 5 },
+}
+
+/* ---------- 5c. Categoría que exige cada jugador ---------- */
+// [Val mínimo, escalón que exige]: 0 = F ... 6 = S. Un jugador de Val 92+ solo viene a un club de categoría S.
+export const PLAYER_MIN_TIER: [number, number][] = [
+  [0, 0],
+  [72, 1],
+  [76, 2],
+  [80, 3],
+  [84, 4],
+  [88, 5],
+  [92, 6],
+]
+export const PLAYER_TIER_RULES = {
+  veteranAge: 31, // los veteranos se conforman con un escalón menos
+  // cada jugador tiene su carácter (fijo por jugador): la mayoría exige lo normal, algunos piden uno más y otros uno menos
+  mood: { easier: 0.15, harder: 0.15 },
+}
+
+/* ---------- 5d. Negociación de fichajes ---------- */
+export const NEGOTIATION = {
+  maxRounds: 3, // ofertas que acepta antes de irse (en la última ya pide su mínimo)
+  greed: [0.97, 1.2] as [number, number], // lo que exige el jugador sobre el precio que pone su club
+  floor: 0.85, // su mínimo, como fracción de su exigencia: por debajo no firma ni en la última ronda
+  insult: 0.8, // una oferta por debajo de este % de su mínimo le ofende y rompe la negociación
+  tierDiscount: 0.04, // rebaja por cada escalón que tu club supera al que él exige...
+  tierDiscountMax: 0.12, // ...hasta este máximo
+  rivalChance: 0.35, // probabilidad de que otro club esté detrás del jugador (sube lo que exige)
+  rivalPremium: [0.06, 0.16] as [number, number],
+}
+
 /* ---------- 6. Validación (simulación sin interfaz) ---------- */
 export const SIM = {
   checkpoints: [1, 20, 50, 100],

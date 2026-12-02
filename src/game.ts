@@ -4,8 +4,10 @@ import { buildNotices } from './notices'
 import type { ScoutFilter, SimPlayer } from './players'
 import {
   LEAGUE_VERSION,
+  ROUNDS,
   USER_ID,
   aiWinterWindow,
+  computeTable,
   createLeague,
   finishSeason,
   getUserTeam,
@@ -22,7 +24,7 @@ import type { ClState } from './champions'
 import type { EuropeId, EuropeSeason } from './europe'
 import { euroRecord, playEuropeSeason } from './tournament'
 import type { EuroRecord, TournamentSeason } from './tournament'
-import { buildOffers } from './market'
+import { buildOffers, worldClubs } from './market'
 import type { MarketOffer } from './market'
 import { clamp, createRng, mixSeed, randomSeed } from './rng'
 import type { MoveNews } from './aiclubs'
@@ -34,6 +36,9 @@ import type { CupRecord, DomesticSeason } from './domestic'
 import { DEFAULT_LEAGUE, isLeagueId } from './leagues'
 import type { LeagueId } from './leagues'
 import { setActiveLeague } from './activeLeague'
+import { worldSeason } from './worldLeagues'
+import { USER_KEY, applySeasonPoints } from './prestigeTier'
+import type { SeasonWins } from './prestigeTier'
 
 export const GAME_KEY = 'lifetime-game'
 
@@ -161,6 +166,8 @@ export interface GameState {
   news: MoveNews[] // fichajes y juveniles destacados de los demás clubes en la última ventana (Paso 10)
   tactic: Tactic // táctica del club del jugador
   prestige: number
+  clubPoints?: Record<string, number> // puntos de categoría (F a S) de cada club de las 5 ligas; 'user' es el tuyo
+  negotiationLocks?: string[] // negociaciones rotas en esta ventana (el jugador no vuelve a negociar hasta la siguiente)
   history: SeasonRecord[] // resultado de cada temporada terminada
   finished: boolean
 }
@@ -192,6 +199,8 @@ export function initialGame(rng: () => number = Math.random, leagueId: LeagueId 
     news: [],
     tactic: 'equilibrada',
     prestige: START_PRESTIGE,
+    clubPoints: {},
+    negotiationLocks: [],
     history: [],
     finished: false,
   }
@@ -303,6 +312,48 @@ function withBalonPrestige(league: LeagueState, awards: { teamId: number; bonus:
   return { ...league, divisions }
 }
 
+// Quién ganó cada título nacional y la Champions esta temporada, en las 5 ligas (para los puntos de categoría)
+function seasonWins(game: GameState, done: DomesticSeason | null, nextEurope: EuropeSeason, realClubs: Set<string>): SeasonWins {
+  const home = game.leagueId ?? DEFAULT_LEAGUE
+  const wins: SeasonWins = { liga: [], copa: [], supercopa: [], champions: [], championsSpot: [] }
+  const leagueChampion = (league: LeagueState, mine: boolean) => {
+    const first = league.divisions[1]
+    if (first.played === 0) return
+    const top = computeTable(first)[0]
+    if (!top) return
+    const name = first.teams.find((t) => t.id === top.id)?.name ?? ''
+    if (mine && top.id === USER_ID) wins.liga.push(USER_KEY)
+    else if (name) wins.liga.push(name)
+  }
+  const cupWinner = (t: { entrants: { id: string; name: string; tier: number; user?: boolean }[]; champion: string }, into: string[]) => {
+    const e = t.entrants.find((x) => x.id === t.champion)
+    if (!e || e.tier === 3) return
+    if (e.user) into.push(USER_KEY)
+    else if (e.name) into.push(e.name)
+  }
+  leagueChampion(game.league, true)
+  if (done) {
+    cupWinner(done.copa, wins.copa)
+    cupWinner(done.supercopa, wins.supercopa)
+  }
+  for (const w of worldSeason(game.seed, game.season, ROUNDS, home)) {
+    leagueChampion(w.league, false)
+    if (w.domestic) {
+      cupWinner(w.domestic.copa, wins.copa)
+      cupWinner(w.domestic.supercopa, wins.supercopa)
+    }
+  }
+  const cl = game.champions && game.champions.season === game.season ? game.champions : null
+  const champ = cl ? clChampionEntrant(cl) : null
+  if (champ) wins.champions.push(champ.user ? USER_KEY : champ.name)
+  // Clasificados a la Champions de la próxima temporada (se ignoran los invitados de relleno: no son clubes de las 5 ligas)
+  for (const e of nextEurope.fields.champions) {
+    if (e.user) wins.championsSpot.push(USER_KEY)
+    else if (realClubs.has(e.name)) wins.championsSpot.push(e.name)
+  }
+  return wins
+}
+
 // Pasa a la siguiente parada base y simula los partidos del tramo
 function nextBase(game: GameState): GameState {
   const idx = BASE_STOPS.findIndex((s) => s.id === game.baseStop)
@@ -356,8 +407,13 @@ function nextBase(game: GameState): GameState {
   // El prestigio de tu club no tiene tope: cada liga, copa o premio sigue sumando
   const prestige = Math.max(PRESTIGE_MIN, game.prestige + prestigeChange({ ...outcome, prestige: game.prestige }) + cupPrestigeChange(copa, supercopa) + balonUser)
 
+  // Puntos de categoría: los títulos de las 5 ligas, la Champions y la clasificación a la Champions suman a los clubes que lo logran
+  const prestigeByClub = new Map<string, number>(worldClubs(game).map((c) => [c.key, c.prestige]))
+  prestigeByClub.set(USER_KEY, game.prestige)
+  const clubPoints = applySeasonPoints(game.clubPoints, prestigeByClub, seasonWins(game, done, europe, new Set(prestigeByClub.keys())))
+
   if (game.season >= TOTAL_SEASONS) {
-    return { ...game, history, legends: closed.legends, prestige, finished: true, eventId: null, pending: [], tournament: null, champions: null }
+    return { ...game, history, clubPoints, legends: closed.legends, prestige, finished: true, eventId: null, pending: [], tournament: null, champions: null }
   }
   const closedLeague = finishSeason(game.league, mixSeed(game.seed, game.season, 999), {
     academyBonus: (game.investments.academy - 1) * 2.5,
@@ -388,6 +444,8 @@ function nextBase(game: GameState): GameState {
     domestic: null,
     leaving: [],
     prestige,
+    clubPoints,
+    negotiationLocks: [],
     history,
   }
 }

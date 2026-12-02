@@ -8,8 +8,15 @@ import { MAX_SQUAD, FORMATION_COUNT, SQUAD_TEMPLATE, pickStarters, repairStarter
 import type { Position } from './sample'
 import { createRng, mixSeed, pickOne, shuffle } from './rng'
 import { GIANT_PREMIUM, askingPriceFor, fillLevel, leagueMean } from './aiclubs'
-import { MARKET } from './lifetimeConfig'
+import { MARKET, NEGOTIATION } from './lifetimeConfig'
 import type { Rng } from './rng'
+import { DEFAULT_LEAGUE } from './leagues'
+import type { LeagueId } from './leagues'
+import { activeLeagueId } from './activeLeague'
+import { worldClubByName, worldPreseason, worldTransferOut } from './worldLeagues'
+import { USER_KEY, pointsOf, requiredTierIndex, tierIndexOf, tierLabel } from './prestigeTier'
+import { buildDemand } from './negotiation'
+import type { Demand } from './negotiation'
 
 /* ---------- Mercado de fichajes ---------- */
 // Solo se ficha y se vende en las paradas de Verano e Invierno
@@ -39,7 +46,8 @@ export interface Listing {
   teamId: number
   teamName: string
   division: Level
-  price: number
+  price: number // lo que pide su club
+  leagueId: LeagueId // liga del club vendedor (puede ser otra distinta a la tuya)
 }
 
 export { GIANT_PREMIUM }
@@ -72,23 +80,128 @@ export function askingPrice(p: SimPlayer, team: SimTeam): number {
 }
 
 // Todos los jugadores de los clubes rivales con su precio
-export function listMarket(league: LeagueState): Listing[] {
+export function listMarket(league: LeagueState, leagueId: LeagueId = activeLeagueId()): Listing[] {
   const list: Listing[] = []
   for (const { team, division } of rivals(league)) {
     for (const player of team.squad) {
-      list.push({ player, teamId: team.id, teamName: team.name, division, price: askingPrice(player, team) })
+      list.push({ player, teamId: team.id, teamName: team.name, division, price: askingPrice(player, team), leagueId })
     }
   }
   return list
 }
 
+/* ---------- Mercado de todas las ligas ---------- */
+export function homeLeagueOf(game: Pick<GameState, 'leagueId'>): LeagueId {
+  return game.leagueId ?? DEFAULT_LEAGUE
+}
+
+// Identifica un jugador del mercado (los ids de jugador se repiten entre ligas)
+export function listingKey(l: Pick<Listing, 'leagueId' | 'player'>): string {
+  return `${l.leagueId}:${l.player.id}`
+}
+
+// Todos los jugadores de los clubes de las 5 ligas (1.ª y 2.ª) con el precio que pide su club
+export function listWorldMarket(game: GameState): Listing[] {
+  const home = homeLeagueOf(game)
+  const list = listMarket(game.league, home)
+  for (const { id, league } of worldPreseason(game.seed, game.season, home)) {
+    for (const level of [1, 2] as Level[]) {
+      for (const team of league.divisions[level].teams) {
+        for (const player of team.squad) {
+          list.push({ player, teamId: team.id, teamName: team.name, division: level, price: askingPrice(player, team), leagueId: id })
+        }
+      }
+    }
+  }
+  return list
+}
+
+export interface WorldClubInfo {
+  key: string // nombre del club ('user' para el tuyo)
+  name: string
+  leagueId: LeagueId
+  budget: number
+  prestige: number
+}
+
+// Todos los clubes de las 5 ligas (menos el tuyo)
+export function worldClubs(game: Pick<GameState, 'leagueId' | 'league' | 'seed' | 'season'>): WorldClubInfo[] {
+  const home = homeLeagueOf(game)
+  const out: WorldClubInfo[] = rivals(game.league).map(({ team }) => ({
+    key: team.name, name: team.name, leagueId: home, budget: team.budget ?? 0, prestige: team.prestige ?? 10,
+  }))
+  for (const { id, league } of worldPreseason(game.seed, game.season, home)) {
+    for (const level of [1, 2] as Level[]) {
+      for (const t of league.divisions[level].teams) {
+        out.push({ key: t.name, name: t.name, leagueId: id, budget: t.budget ?? 0, prestige: t.prestige ?? 10 })
+      }
+    }
+  }
+  return out
+}
+
+// Puntos y escalón de categoría de tu club
+export function userPoints(game: Pick<GameState, 'clubPoints' | 'prestige'>): number {
+  return pointsOf(game.clubPoints, USER_KEY, game.prestige)
+}
+export function userTier(game: Pick<GameState, 'clubPoints' | 'prestige'>): number {
+  return tierIndexOf(userPoints(game))
+}
+
+// ¿Sigue el jugador en su club? (el mercado puede haber cambiado desde que se abrió la lista)
+function stillThere(game: GameState, l: Listing): boolean {
+  if (l.leagueId === homeLeagueOf(game)) {
+    return rivals(game.league).some(({ team }) => team.id === l.teamId && team.squad.some((p) => p.id === l.player.id))
+  }
+  const club = worldClubByName(game.seed, game.season, l.teamName, homeLeagueOf(game))
+  return !!club && club.team.squad.some((p) => p.id === l.player.id)
+}
+
+/* ---------- Negociar ---------- */
+export function negotiationLockKey(game: Pick<GameState, 'season' | 'baseStop'>, l: Listing): string {
+  return `${game.season}-${game.baseStop}-${listingKey(l)}`
+}
+
+// Categoría que exige el jugador, como letra
+export function requiredTierLabel(l: Listing): string {
+  return tierLabel(requiredTierIndex(l.player))
+}
+
+// Motivo por el que no se puede abrir la negociación, o null si se puede
+export function negotiateBlocker(game: GameState, budget: number, listing: Listing): string | null {
+  if (!marketOpen(game)) return 'El mercado está cerrado'
+  if ((game.negotiationLocks ?? []).includes(negotiationLockKey(game, listing))) return 'Rompió la negociación hasta la próxima ventana'
+  if (getUserSquad(game.league).length >= MAX_SQUAD) return `Plantilla llena (${MAX_SQUAD})`
+  const required = requiredTierIndex(listing.player)
+  if (userTier(game) < required) return `Exige un club de categoría ${tierLabel(required)} (el tuyo: ${tierLabel(userTier(game))})`
+  const cheapest = roundK(listing.price * NEGOTIATION.greed[0] * NEGOTIATION.floor * (1 - 0.12))
+  if (budget < cheapest) return 'No alcanza el presupuesto'
+  if (!stillThere(game, listing)) return 'Ya no está disponible'
+  return null
+}
+
+// Lo que exige el jugador en esta ventana (siempre lo mismo para la misma ventana)
+export function openDemand(game: GameState, listing: Listing): Demand {
+  const price = listing.price
+  const rivalPool = worldClubs(game)
+    .filter((c) => c.name !== listing.teamName && c.budget >= price && tierIndexOf(pointsOf(game.clubPoints, c.key, c.prestige)) >= requiredTierIndex(listing.player))
+    .map((c) => c.name)
+  return buildDemand({
+    price,
+    required: requiredTierIndex(listing.player),
+    clubTier: userTier(game),
+    salt: `${game.seed}-${negotiationLockKey(game, listing)}`,
+    rivals: rivalPool,
+  })
+}
+
 // Devuelve el motivo por el que no se puede fichar, o null si se puede
-export function buyBlocker(game: GameState, budget: number, listing: Listing): string | null {
+export function buyBlocker(game: GameState, budget: number, listing: Listing, price: number = listing.price): string | null {
   if (!marketOpen(game)) return 'El mercado está cerrado'
   const mine = getUserSquad(game.league)
   if (mine.length >= MAX_SQUAD) return `Plantilla llena (${MAX_SQUAD})`
-  if (budget < listing.price) return 'No alcanza el presupuesto'
-  if (!listMarket(game.league).some((l) => l.player.id === listing.player.id)) return 'Ya no está disponible'
+  if (budget < price) return 'No alcanza el presupuesto'
+  if (!stillThere(game, listing)) return 'Ya no está disponible'
   return null
 }
 
@@ -129,6 +242,25 @@ export function buyPlayer(league: LeagueState, listing: Listing, seed: number): 
     return withSquad(t, [...t.squad, moved])
   })
   return next
+}
+
+// Cierra un fichaje de cualquier liga al precio pactado. Devuelve la liga con el jugador ya en tu plantilla (null si no se pudo).
+export function signPlayer(game: GameState, listing: Listing, price: number): LeagueState | null {
+  if (listing.leagueId === homeLeagueOf(game)) return buyPlayer(game.league, { ...listing, price }, game.seed)
+  const found = worldTransferOut(
+    game.seed,
+    game.season,
+    homeLeagueOf(game),
+    listing.leagueId,
+    listing.teamName,
+    listing.player.id,
+    price,
+    mixSeed(game.seed, game.season, hash(listingKey(listing))),
+  )
+  if (!found) return null
+  // Los ids de jugador se repiten entre ligas: al llegar a tu plantilla se le da uno propio
+  const moved: SimPlayer = { ...found, id: `w-${listing.leagueId}-${found.id}`, starter: false, starts: 0 }
+  return replaceTeam(game.league, USER_ID, (t) => withSquad(t, [...t.squad, moved]))
 }
 
 /* ---------- Vender ---------- */

@@ -9,7 +9,12 @@ import type { Position } from './sample'
 import { formatMoney } from './data'
 import { getUserSquad } from './engine'
 import type { Listing, MarketOffer } from './market'
-import { buyBlocker, listMarket, marketOpen, quickSalePrice, sellBlocker } from './market'
+import { listWorldMarket, listingKey, marketOpen, negotiateBlocker, quickSalePrice, requiredTierLabel, sellBlocker, userPoints } from './market'
+import NegotiationDialog from './NegotiationDialog'
+import { LEAGUE_IDS, leagueDef } from './leagues'
+import type { LeagueId } from './leagues'
+import { PRESTIGE_TIERS } from './lifetimeConfig'
+import { pointsToNext, tierOfPoints } from './prestigeTier'
 import { nameParts, potentialLabel } from './players'
 import type { SimPlayer } from './players'
 import { POSITION_ORDER, MAX_SQUAD } from './squads'
@@ -24,29 +29,49 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'DEL', label: 'Delanteros' },
 ]
 
-const LIST_SIZE = 25
+const LIST_SIZE = 30
 
 interface Props {
   club: Club
   game: GameState
-  onBuy: (listing: Listing) => void
+  onBuy: (listing: Listing, price: number) => void
+  onBreakNegotiation: (listing: Listing) => void
   onSell: (player: SimPlayer) => void
   onAcceptOffer: (offer: MarketOffer) => void
   onRejectOffer: (offer: MarketOffer) => void
 }
 
-export default function Market({ club, game, onBuy, onSell, onAcceptOffer, onRejectOffer }: Props) {
+export default function Market({ club, game, onBuy, onBreakNegotiation, onSell, onAcceptOffer, onRejectOffer }: Props) {
   const [tab, setTab] = useState<Tab>('TODOS')
   const [onlyAffordable, setOnlyAffordable] = useState(false)
+  const [onlyWilling, setOnlyWilling] = useState(false)
+  const [leagueTab, setLeagueTab] = useState<'todas' | LeagueId>('todas')
+  const [negotiating, setNegotiating] = useState<Listing | null>(null)
   const [confirm, setConfirm] = useState<string | null>(null)
 
   const open = marketOpen(game)
   const squad = getUserSquad(game.league)
-  const listings = useMemo(() => listMarket(game.league), [game.league])
+  // Jugadores de las 5 ligas (1.ª y 2.ª división)
+  const listings = useMemo(
+    () => listWorldMarket(game),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [game.league, game.seed, game.season, game.baseStop],
+  )
+  const points = userPoints(game)
+  const tier = tierOfPoints(points)
+  const toNext = pointsToNext(points)
+  const tierSpan = PRESTIGE_TIERS.pointsPerTier
 
   const shown = listings
-    .filter((l) => (tab === 'TODOS' || l.player.pos === tab) && (!onlyAffordable || l.price <= club.budget))
+    .filter(
+      (l) =>
+        (tab === 'TODOS' || l.player.pos === tab) &&
+        (leagueTab === 'todas' || l.leagueId === leagueTab) &&
+        (!onlyAffordable || l.price <= club.budget),
+    )
     .sort((a, b) => b.player.rating - a.player.rating || a.price - b.price)
+    .map((l) => ({ l, blocker: negotiateBlocker(game, club.budget, l) }))
+    .filter((x) => !onlyWilling || x.blocker === null)
     .slice(0, LIST_SIZE)
 
   const mySquad = [...squad].sort(
@@ -66,8 +91,29 @@ export default function Market({ club, game, onBuy, onSell, onAcceptOffer, onRej
       <PageHead
         icon="🔁"
         title="Mercado"
-        subtitle="Ficha y vende jugadores. El mercado solo abre en las paradas de Verano e Invierno."
+        subtitle="Negocia por jugadores de las 5 ligas y vende los tuyos. El mercado solo abre en las paradas de Verano e Invierno."
       />
+
+      <div className="card tier-card">
+        <div className="tier-badge" data-tier={tier}>
+          {tier}
+        </div>
+        <div>
+          <strong>Categoría de tu club</strong>
+          <div className="hint">
+            {Math.round(points)} puntos
+            {toNext !== null ? ` · ${Math.ceil(toNext)} para subir a ${PRESTIGE_TIERS.labels[PRESTIGE_TIERS.labels.indexOf(tier) + 1]}` : ' · categoría máxima'}
+          </div>
+          <div className="tier-bar">
+            <span style={{ width: `${toNext === null ? 100 : Math.max(4, ((tierSpan - toNext) / tierSpan) * 100)}%` }} />
+          </div>
+          <div className="hint">
+            Los jugadores exigen una categoría mínima para negociar. Se sube con puntos: liga y copa{' '}
+            {PRESTIGE_TIERS.titles.liga}, Champions {PRESTIGE_TIERS.titles.champions}, clasificar a la Champions{' '}
+            {PRESTIGE_TIERS.qualify.champions}.
+          </div>
+        </div>
+      </div>
 
       <div className={'market-status' + (open ? ' open' : '')}>
         {open
@@ -117,6 +163,16 @@ export default function Market({ club, game, onBuy, onSell, onAcceptOffer, onRej
       <div className="card">
         <h2>Fichar jugadores</h2>
         <div className="tabs">
+          <button type="button" className={'tab' + (leagueTab === 'todas' ? ' active' : '')} onClick={() => setLeagueTab('todas')}>
+            🌍 Todas
+          </button>
+          {LEAGUE_IDS.map((id) => (
+            <button key={id} type="button" className={'tab' + (leagueTab === id ? ' active' : '')} onClick={() => setLeagueTab(id)}>
+              {leagueDef(id).flag} {leagueDef(id).name}
+            </button>
+          ))}
+        </div>
+        <div className="tabs">
           {TABS.map((t) => (
             <button
               key={t.id}
@@ -132,6 +188,10 @@ export default function Market({ club, game, onBuy, onSell, onAcceptOffer, onRej
           <input type="checkbox" checked={onlyAffordable} onChange={(e) => setOnlyAffordable(e.target.checked)} />
           Solo los que puedo pagar
         </label>
+        <label className="market-check">
+          <input type="checkbox" checked={onlyWilling} onChange={(e) => setOnlyWilling(e.target.checked)} />
+          Solo los que aceptan negociar con mi categoría
+        </label>
         <div className="table-scroll">
           <table className="data-table market-table">
             <thead>
@@ -142,16 +202,15 @@ export default function Market({ club, game, onBuy, onSell, onAcceptOffer, onRej
                 <th className="num">Edad</th>
                 <th className="num">Val.</th>
                 <th className="num">Potencial</th>
-                <th className="num">Precio</th>
+                <th className="num">Pide su club</th>
+                <th className="num">Exige</th>
                 <th />
               </tr>
             </thead>
             <tbody>
-              {shown.map((l) => {
-                const blocker = buyBlocker(game, club.budget, l)
-                const key = 'b' + l.player.id
+              {shown.map(({ l, blocker }) => {
                 return (
-                  <tr key={l.player.id}>
+                  <tr key={listingKey(l)}>
                     <td>
                       <span className="pos">{l.player.pos}</span>
                     </td>
@@ -165,13 +224,18 @@ export default function Market({ club, game, onBuy, onSell, onAcceptOffer, onRej
                       </span>
                     </td>
                     <td>
-                      {l.teamName}
+                      {leagueDef(l.leagueId).flag} {l.teamName}
                       <span className="nat-code"> {l.division}.ª</span>
                     </td>
                     <td className="num" data-label="Edad">{l.player.age}</td>
                     <td className="num" data-label="Val.">{l.player.rating}</td>
                     <td className="num" data-label="Potencial">{potentialLabel(l.player)}</td>
-                    <td className="num" data-label="Precio">{formatMoney(l.price)}</td>
+                    <td className="num" data-label="Pide su club">{formatMoney(l.price)}</td>
+                    <td className="num" data-label="Exige club">
+                      <span className="tier-chip" data-tier={requiredTierLabel(l)}>
+                        {requiredTierLabel(l)}
+                      </span>
+                    </td>
                     <td className="num">
                       <button
                         type="button"
@@ -179,9 +243,9 @@ export default function Market({ club, game, onBuy, onSell, onAcceptOffer, onRej
                         data-haptic="confirm"
                         disabled={blocker !== null}
                         title={blocker ?? undefined}
-                        onClick={() => ask(key, () => onBuy(l))}
+                        onClick={() => setNegotiating(l)}
                       >
-                        {confirm === key ? '¿Confirmar?' : 'Fichar'}
+                        Negociar
                       </button>
                       {blocker ? <small className="blocker">{blocker}</small> : null}
                     </td>
@@ -190,7 +254,7 @@ export default function Market({ club, game, onBuy, onSell, onAcceptOffer, onRej
               })}
               {shown.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="hint center">
+                  <td colSpan={9} className="hint center">
                     No hay jugadores con ese filtro.
                   </td>
                 </tr>
@@ -199,10 +263,22 @@ export default function Market({ club, game, onBuy, onSell, onAcceptOffer, onRej
           </table>
         </div>
         <p className="hint">
-          Se muestran los {LIST_SIZE} mejores de cada filtro. Los gigantes piden un 30% más por sus jugadores. El club
-          rival repone la plaza con otro jugador.
+          Se muestran los {LIST_SIZE} mejores de cada filtro, de las 5 ligas. Los gigantes piden un 30% más por sus
+          jugadores. Al negociar, el jugador dice cuánto exige: puedes ofrecer menos, pero si se agotan las rondas o lo
+          ofendes rompe la negociación hasta la próxima ventana. El club rival repone la plaza con otro jugador.
         </p>
       </div>
+
+      {negotiating ? (
+        <NegotiationDialog
+          game={game}
+          budget={club.budget}
+          listing={negotiating}
+          onSign={onBuy}
+          onBreak={onBreakNegotiation}
+          onClose={() => setNegotiating(null)}
+        />
+      ) : null}
 
       <div className="card">
         <h2>Vender jugadores</h2>

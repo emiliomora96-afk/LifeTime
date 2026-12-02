@@ -27,7 +27,7 @@ import { GAME_KEY, advance, hasCompatibleSave, initialGame, loadGame, saveGame }
 import type { GameState, ScoutOrder } from './game'
 import { addUserPlayer, getUserSquad, removeUserPlayer, setUserAutoLineup, swapUserStarters } from './engine'
 import type { Listing, MarketOffer } from './market'
-import { buyBlocker, buyPlayer, quickBuyer, quickSalePrice, sellBlocker, sellPlayer, sellYouth, youthSellBlocker } from './market'
+import { buyBlocker, negotiationLockKey, quickBuyer, quickSalePrice, sellBlocker, sellPlayer, sellYouth, signPlayer, youthSellBlocker } from './market'
 import type { SimPlayer } from './players'
 import { MAX_SQUAD } from './squads'
 import type { Tactic } from './engine'
@@ -153,10 +153,18 @@ export default function App({ onExitToMenu }: { onExitToMenu?: () => void }) {
   }
 
   /* ---------- Mercado ---------- */
-  function handleBuy(listing: Listing) {
-    if (!club || buyBlocker(game, club.budget, listing) !== null) return
-    updateBudget(club, -listing.price)
-    setGame({ ...game, league: buyPlayer(game.league, listing, game.seed) })
+  // Cierra el fichaje al precio que pactó la negociación
+  function handleBuy(listing: Listing, price: number) {
+    if (!club || buyBlocker(game, club.budget, listing, price) !== null) return
+    const league = signPlayer(game, listing, price)
+    if (!league) return
+    updateBudget(club, -price)
+    setGame({ ...game, league })
+  }
+
+  // El jugador rompió la negociación: no vuelve a negociar hasta la próxima ventana
+  function handleBreakNegotiation(listing: Listing) {
+    setGame({ ...game, negotiationLocks: [...(game.negotiationLocks ?? []), negotiationLockKey(game, listing)] })
   }
 
   function completeSale(player: SimPlayer, teamId: number, amount: number) {
@@ -258,6 +266,7 @@ export default function App({ onExitToMenu }: { onExitToMenu?: () => void }) {
             club={c}
             game={game}
             onBuy={handleBuy}
+            onBreakNegotiation={handleBreakNegotiation}
             onSell={handleSell}
             onAcceptOffer={handleAcceptOffer}
             onRejectOffer={handleRejectOffer}

@@ -6,9 +6,11 @@ import { activeLeagueId, setActiveLeague } from './activeLeague'
 import { playDomesticSeason } from './domestic'
 import type { DomesticSeason } from './domestic'
 import { START } from './lifetimeConfig'
-import { mixSeed } from './rng'
+import { createRng, mixSeed } from './rng'
 import type { SimPlayer } from './players'
-import { squadStrength } from './squads'
+import { newSigning } from './players'
+import { SQUAD_TEMPLATE, pickStarters, squadStrength } from './squads'
+import { fillLevel, leagueMean } from './aiclubs'
 
 /* ==========================================================================
    Las otras cuatro ligas de Lifetime, simuladas de fondo.
@@ -296,4 +298,51 @@ export function resetWorld(): void {
   } catch {
     // nada
   }
+}
+
+/* ---------- Fichar a un jugador de otra liga ---------- */
+// El club extranjero pierde al jugador, cobra el traspaso y repone la plaza con un fichaje de su nivel.
+// Se cambia el estado de inicio de la temporada (que se guarda aparte) y se descartan las temporadas ya calculadas de esa liga,
+// así lo que simule el mundo de fondo desde ahora cuenta ya con el traspaso. Devuelve al jugador (null si ya no estaba).
+export function worldTransferOut(
+  seed: number,
+  season: number,
+  home: LeagueId,
+  leagueId: LeagueId,
+  teamName: string,
+  playerId: string,
+  fee: number,
+  rngSeed: number,
+): SimPlayer | null {
+  const c = ensure(seed, home, season)
+  const league = c.pre.get(leagueId)
+  if (!league) return null
+  const divisions = { ...league.divisions }
+  let found: SimPlayer | null = null
+  for (const level of [1, 2] as Level[]) {
+    const div = divisions[level]
+    const team = div.teams.find((t) => t.name === teamName)
+    if (!team) continue
+    const player = team.squad.find((p) => p.id === playerId)
+    if (!player) return null
+    found = player
+    const ref = leagueMean([...league.divisions[1].teams, ...league.divisions[2].teams])
+    const rest = team.squad.filter((p) => p.id !== playerId)
+    if (rest.filter((p) => p.pos === player.pos).length < SQUAD_TEMPLATE[player.pos]) {
+      const rng = createRng(rngSeed)
+      const filler = withLeague(leagueId, () => newSigning(`t${team.id}-m${season}-${playerId}`, player.pos, fillLevel(team, ref, 2), rng))
+      rest.push(filler)
+    }
+    const lineup = pickStarters(rest)
+    divisions[level] = {
+      ...div,
+      teams: div.teams.map((t) => (t.id === team.id ? { ...t, squad: lineup, strength: squadStrength(lineup), budget: (t.budget ?? 0) + fee } : t)),
+    }
+    break
+  }
+  if (!found) return null
+  c.pre.set(leagueId, { ...league, divisions })
+  for (const k of [...c.played.keys()]) if (k.startsWith(leagueId + ':')) c.played.delete(k)
+  saveSnapshot(c)
+  return found
 }
