@@ -87,6 +87,16 @@ export const CANTERANO_EVENTS = {
   gemBoost: [5, 8] as [number, number], // puntos que sube el potencial (con tope gemCap del nivel)
 }
 
+// La cantera de TU club mejora con su categoría (F a S). En F queda como siempre; cada escalón por encima
+// sube el potencial medio de los canteranos y la probabilidad de que salga una joya.
+export const ACADEMY_CLUB_TIER = {
+  meanPerTier: 0.8, // puntos de potencial medio por escalón (en S: +4,8)
+  rangePerTier: 0.8, // sube igual el tope del rango del nivel de cantera
+  gemChancePerTier: 0.01, // +1 % de probabilidad de joya por escalón (en S: 3 % -> 9 %)
+  gemCapPerTier: 0.3, // el tope de una joya sube 0,3 por escalón (en S: +2)
+  absoluteMax: 99,
+}
+
 // Cuántos juveniles caben según el nivel de inversión (si hay plazas libres, llegan los del año)
 export const ACADEMY_CAPACITY = [4, 7, 10, 14]
 export const ACADEMY_MAX_AGE = 19 // a esta edad es su último año en la cantera
@@ -133,6 +143,18 @@ export const MARKET = {
   ageGrace: 3,
   ageSlope: 0.14,
   ageFloor: 0.15,
+  // Élite: un jugador con valor efectivo (Val + potencial) de 90+ vale SIEMPRE 100 M o más.
+  // Entre rampFrom y from el precio sube de forma progresiva (para que no haya un salto brusco).
+  // Por encima de 'from' crece perPoint por cada punto extra, y los jóvenes (más potencial por delante) valen más.
+  elite: {
+    rampFrom: 85,
+    from: 90,
+    floor: 100_000_000,
+    veteranSlope: 0.2, // pasada la edad de declive de su posición, el suelo baja un 20 % por año...
+    veteranFloor: 0.4, // ...hasta un 40 % (un Val 90 de 36 años ya no vale 100 M)
+    perPoint: 0.1, // +10 % del suelo por cada punto de valor efectivo por encima de 90
+    youthMult: { 16: 1.6, 17: 1.55, 18: 1.5, 19: 1.45, 20: 1.35, 21: 1.28, 22: 1.2, 23: 1.12, 24: 1.06 } as Record<number, number>,
+  },
   giantPrestige: 55, // un club con este prestigio o más pide más por sus jugadores (ya no depende de la etiqueta de élite)
   giantPremium: 1.3,
   quickSale: 0.85,
@@ -177,6 +199,7 @@ export const AI_MARKET = {
   forcedSaleShare: 0.4, // de lo que vale, un club solo cobra esta parte cuando vende a la fuerza (sueldos o deudas): evita que el dinero se dispare
   wageTolerance: 1.15, // si la masa salarial supera el límite en este factor, el club vende a su jugador mejor pagado
   stressSell: 0.8, // probabilidad de aceptar una oferta por un jugador cuando el club ya paga más sueldos de los que aguanta
+  eliteSpendShare: 0.9, // parte del dinero libre que un club puede gastar en una superestrella de élite (precio de 100 M o más)
   reserve: 1_800_000, // dinero que un club nunca gasta en fichajes...
   reservePerPrestige: 400_000, // ...más esto por cada punto de prestigio: los clubes grandes guardan un colchón para sostener su cantera y sus sueldos
 }
@@ -197,7 +220,7 @@ export const PRESTIGE_TIERS = {
   // Puntos que se pierden cada temporada. 0 = los puntos solo suben
   decayPerSeason: 0,
   // Puntos por título (el campeón de cada liga cuenta solo en 1.ª división) y por clasificar a la Champions
-  titles: { liga: 5, copa: 5, supercopa: 2, champions: 15 },
+  titles: { liga: 7, copa: 7, supercopa: 7, champions: 15 },
   // Puntos por ganarse el puesto en la Champions de la temporada siguiente (por la posición en liga)
   qualify: { champions: 5 },
 }
@@ -229,6 +252,35 @@ export const NEGOTIATION = {
   tierDiscountMax: 0.12, // ...hasta este máximo
   rivalChance: 0.35, // probabilidad de que otro club esté detrás del jugador (sube lo que exige)
   rivalPremium: [0.06, 0.16] as [number, number],
+}
+
+/* ---------- Ofertas de clubes grandes por tus promesas y estrellas ---------- */
+export const BIG_BIDS = {
+  minPrestige: 45, // un club con este prestigio o más cuenta como "grande" y puede venir a por tus jugadores
+  maxPerWindow: 2, // ofertas de clubes grandes como máximo en cada ventana de mercado
+  homeWeight: 3, // los clubes de tu liga pesan este número de veces más que los de otras ligas
+  // quién les interesa: promesas (joven con potencial alto) o estrellas (Val alto)
+  prospectMaxAge: 23,
+  prospectPotential: 84, // centro de su rango de potencial visible
+  starRating: 84,
+  chance: 0.5, // probabilidad de que un objetivo reciba oferta
+  chanceTop: 0.75, // ...si es una joya (potencial 92+ o Val 90+)
+  topPotential: 92,
+  topRating: 90,
+  // la oferta es el valor de mercado por este factor (los jóvenes, más)
+  premium: [1.08, 1.35] as [number, number],
+  youthExtra: 0.08, // +8 % si tiene 21 años o menos
+  // Retenerlo ofreciéndole más (prima de contrato). Nivel 0 = estándar, nivel 1 = fuerte
+  retainCost: [0.1, 0.22] as [number, number], // parte de la oferta que cuesta la prima
+  retainChance: [0.5, 0.8] as [number, number], // probabilidad base de que se quede
+  tierEdge: 0.07, // por cada escalón de categoría que tu club supera (o le falta) al comprador
+  retainMin: 0.1,
+  retainMax: 0.95,
+  // Si rechazas sin ofrecerle nada, puede forzar su salida (se va gratis al terminar la temporada)
+  walkBase: 0.15,
+  walkPerTier: 0.08, // por cada escalón que el comprador supera al tuyo
+  walkMin: 0.05,
+  walkMax: 0.6,
 }
 
 /* ---------- 6. Validación (simulación sin interfaz) ---------- */

@@ -37,7 +37,7 @@ import { DEFAULT_LEAGUE, isLeagueId } from './leagues'
 import type { LeagueId } from './leagues'
 import { setActiveLeague } from './activeLeague'
 import { worldSeason } from './worldLeagues'
-import { USER_KEY, applySeasonPoints } from './prestigeTier'
+import { USER_KEY, applySeasonPoints, pointsOf, tierIndexOf } from './prestigeTier'
 import type { SeasonWins } from './prestigeTier'
 
 export const GAME_KEY = 'lifetime-game'
@@ -425,7 +425,9 @@ function nextBase(game: GameState): GameState {
   const rng = createRng(mixSeed(game.seed, game.season, 777))
   const aged = ageAcademy(game.academy, rng, game.investments.academy)
   const teamLevel = getUserTeam(league)?.strength ?? 65
-  const intake = generateIntake(aged, game.investments.academy, teamLevel, game.season + 1, rng)
+  // Cuanto más categoría tiene tu club (con los puntos ya sumados esta temporada), mejores promesas llegan
+  const clubTier = tierIndexOf(pointsOf(clubPoints, USER_KEY, prestige))
+  const intake = generateIntake(aged, game.investments.academy, teamLevel, game.season + 1, rng, 'u', clubTier)
 
   return {
     ...game,

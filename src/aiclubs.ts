@@ -329,6 +329,8 @@ export function aiTransferWindow(input: SimTeam[], rng: Rng, o: WindowOptions): 
       if (!summer && buyer.squad.length >= MAX_SQUAD) break
       const spendable = ((buyer.budget ?? 0) - reserveOf(buyer)) * share
       if (spendable < 450_000) break
+      // Los clubes muy ricos pueden destinar gran parte de su caja a una superestrella de élite (100 M o más)
+      const eliteSpendable = Math.max(spendable, ((buyer.budget ?? 0) - reserveOf(buyer)) * AI_MARKET.eliteSpendShare)
 
       const cap = wageCap.get(buyer.id)
       const wages = cap === undefined ? 0 : payroll(buyer)
@@ -341,7 +343,8 @@ export function aiTransferWindow(input: SimTeam[], rng: Rng, o: WindowOptions): 
         for (const p of seller.squad) {
           if (p.age >= 33 || moved.has(p.id)) continue
           const price = askingPriceFor(p, seller)
-          if (price > spendable) continue
+          const limit = price >= MARKET.elite.floor ? eliteSpendable : spendable
+          if (price > limit) continue
           if (cap !== undefined && wages + playerSalary(p) > cap) continue // sus sueldos no lo aguantan
           let gain = p.rating - weak[p.pos]
           if (p.age <= 22) {
@@ -352,7 +355,7 @@ export function aiTransferWindow(input: SimTeam[], rng: Rng, o: WindowOptions): 
             if (p.age <= AI_MARKET.prospectMaxAge) gain = Math.max(gain, AI_MARKET.prospectWeight * (hi - weak[p.pos]))
           }
           if (gain < MIN_GAIN) continue
-          const score = gain - (price / spendable) * 1.5
+          const score = gain - (price / limit) * 1.5
           if (best && score <= best.score) continue
           // El vendedor solo acepta a veces: los titulares cuestan más de convencer
           const starterThere = seller.squad

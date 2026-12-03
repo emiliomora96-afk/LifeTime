@@ -21,13 +21,13 @@ import { ClubKitProvider } from './ClubKit'
 import type { SectionId } from './sections'
 import { MISSION_COST } from './config'
 import type { InvestArea, Notice, NoticeOption } from './config'
-import { SAVE_KEY, START_BUDGET } from './data'
+import { SAVE_KEY, START_BUDGET, formatMoney } from './data'
 import { DEFAULT_LEAGUE, isLeagueId } from './leagues'
 import { GAME_KEY, advance, hasCompatibleSave, initialGame, loadGame, saveGame } from './game'
 import type { GameState, ScoutOrder } from './game'
 import { addUserPlayer, getUserSquad, removeUserPlayer, setUserAutoLineup, swapUserStarters } from './engine'
 import type { Listing, MarketOffer } from './market'
-import { buyBlocker, negotiationLockKey, quickBuyer, quickSalePrice, sellBlocker, sellPlayer, sellYouth, signPlayer, youthSellBlocker } from './market'
+import { buyBlocker, negotiationLockKey, quickBuyer, quickSalePrice, retainCost, retainSucceeds, sellBlocker, sellPlayer, sellYouth, signPlayer, walkRisk, walkSucceeds, youthSellBlocker } from './market'
 import type { SimPlayer } from './players'
 import { MAX_SQUAD } from './squads'
 import type { Tactic } from './engine'
@@ -187,8 +187,50 @@ export default function App({ onExitToMenu }: { onExitToMenu?: () => void }) {
     if (player) completeSale(player, offer.teamId, offer.amount)
   }
 
-  function handleRejectOffer(offer: MarketOffer) {
-    setGame({ ...game, offers: game.offers.filter((o) => o.id !== offer.id) })
+  // Rechazar la oferta. Si es de un club grande y no le ofreces nada, el jugador puede forzar su salida:
+  // se irá gratis al terminar la temporada (el riesgo se muestra antes en el botón).
+  function handleRejectOffer(offer: MarketOffer): string {
+    const player = getUserSquad(game.league).find((p) => p.id === offer.playerId)
+    const offers = game.offers.filter((o) => o.id !== offer.id)
+    if (!offer.big || !player) {
+      setGame({ ...game, offers })
+      return ''
+    }
+    if (walkSucceeds(game, offer) && !game.leaving.includes(player.id)) {
+      setGame({ ...game, offers: offers.filter((o) => o.playerId !== player.id), leaving: [...game.leaving, player.id] })
+      return `${player.name} se siente poco valorado y se marchará gratis al terminar la temporada.`
+    }
+    setGame({ ...game, offers })
+    return `${player.name} acepta seguir en el club, de momento.`
+  }
+
+  // Contrarrestar la oferta de un club grande ofreciéndole más (prima de contrato). Devuelve el mensaje del resultado.
+  // Si no acepta, no pagas nada, pero ese nivel de oferta ya no se puede repetir.
+  function handleRetainOffer(offer: MarketOffer, level: number): string {
+    const player = getUserSquad(game.league).find((p) => p.id === offer.playerId)
+    if (!club || !player) return ''
+    if ((offer.tried ?? []).includes(level)) return 'Ya le hiciste esa propuesta.'
+    const cost = retainCost(offer, level)
+    if (club.budget < cost) return 'No alcanza el presupuesto para esa prima.'
+    if (!retainSucceeds(game, offer, level)) {
+      setGame({ ...game, offers: game.offers.map((o) => (o.id === offer.id ? { ...o, tried: [...(o.tried ?? []), level] } : o)) })
+      return `${player.name} rechaza tu propuesta: quiere irse a ${offer.teamName}.`
+    }
+    updateBudget(club, -cost)
+    setGame({ ...game, offers: game.offers.filter((o) => o.playerId !== player.id) })
+    return `${player.name} renueva y se queda (prima de ${formatMoney(cost)}).`
+  }
+
+  // Dejarlo ir sin cobrar: se marcha libre al terminar la temporada
+  function handleLetGoOffer(offer: MarketOffer): string {
+    const player = getUserSquad(game.league).find((p) => p.id === offer.playerId)
+    if (!player) return ''
+    setGame({
+      ...game,
+      offers: game.offers.filter((o) => o.playerId !== player.id),
+      leaving: game.leaving.includes(player.id) ? game.leaving : [...game.leaving, player.id],
+    })
+    return `${player.name} se marchará gratis al terminar la temporada.`
   }
 
   /* ---------- Cantera ---------- */
@@ -270,6 +312,8 @@ export default function App({ onExitToMenu }: { onExitToMenu?: () => void }) {
             onSell={handleSell}
             onAcceptOffer={handleAcceptOffer}
             onRejectOffer={handleRejectOffer}
+            onRetainOffer={handleRetainOffer}
+            onLetGoOffer={handleLetGoOffer}
           />
         )
       case 'cantera':

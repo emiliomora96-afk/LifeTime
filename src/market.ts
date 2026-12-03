@@ -3,12 +3,12 @@ import type { BaseStopId } from './config'
 import type { LeagueState, Level, SimTeam } from './engine'
 import { USER_ID, getUserSquad } from './engine'
 import type { SimPlayer } from './players'
-import { marketValue, newSigning } from './players'
+import { marketValue, newSigning, potentialRange } from './players'
 import { MAX_SQUAD, FORMATION_COUNT, SQUAD_TEMPLATE, pickStarters, repairStarters, squadStrength } from './squads'
 import type { Position } from './sample'
-import { createRng, mixSeed, pickOne, shuffle } from './rng'
+import { clamp, createRng, mixSeed, pickOne, pickWeighted, shuffle } from './rng'
 import { GIANT_PREMIUM, askingPriceFor, fillLevel, leagueMean } from './aiclubs'
-import { MARKET, NEGOTIATION } from './lifetimeConfig'
+import { BIG_BIDS, MARKET, NEGOTIATION } from './lifetimeConfig'
 import type { Rng } from './rng'
 import { DEFAULT_LEAGUE } from './leagues'
 import type { LeagueId } from './leagues'
@@ -36,9 +36,13 @@ const MAX_OFFERS = 3
 export interface MarketOffer {
   id: string
   playerId: string
-  teamId: number
+  teamId: number // -1 si el club es de otra liga (el jugador sale de tu mundo)
   teamName: string
   amount: number
+  big?: boolean // oferta de un club grande por una promesa o una estrella
+  leagueId?: LeagueId // liga del club comprador
+  bidderTier?: number // categoría (escalón F a S) del club comprador
+  tried?: number[] // niveles de retención que ya se intentaron sin éxito
 }
 
 export interface Listing {
@@ -355,5 +359,89 @@ export function buildOffers(game: GameState, rng: Rng): MarketOffer[] {
       amount,
     })
   }
+  return [...offers, ...buildBigClubOffers(game, rng, new Set(offers.map((o) => o.playerId)))]
+}
+
+/* ---------- Clubes grandes a por tus promesas y estrellas ---------- */
+// ¿Le interesa a un club grande? Joven con mucho potencial, o jugador con Val alto
+export function isBigClubTarget(p: SimPlayer): boolean {
+  const [lo, hi] = potentialRange(p)
+  return (p.age <= BIG_BIDS.prospectMaxAge && (lo + hi) / 2 >= BIG_BIDS.prospectPotential) || p.rating >= BIG_BIDS.starRating
+}
+
+function isTopTarget(p: SimPlayer): boolean {
+  return potentialRange(p)[1] >= BIG_BIDS.topPotential || p.rating >= BIG_BIDS.topRating
+}
+
+export function buildBigClubOffers(game: GameState, rng: Rng, skip: Set<string> = new Set()): MarketOffer[] {
+  if (!marketOpen(game)) return []
+  const home = homeLeagueOf(game)
+  const userTeams = rivals(game.league)
+  const bigClubs = worldClubs(game).filter((c) => c.prestige >= BIG_BIDS.minPrestige)
+  if (bigClubs.length === 0) return []
+
+  // Primero los más valiosos: las joyas son las que más atraen
+  const targets = getUserSquad(game.league)
+    .filter((p) => isBigClubTarget(p) && !skip.has(p.id))
+    .sort((a, b) => marketValue(b) - marketValue(a))
+
+  const offers: MarketOffer[] = []
+  const usedClubs = new Set<string>()
+  for (const p of targets) {
+    if (offers.length >= BIG_BIDS.maxPerWindow) break
+    if (rng() >= (isTopTarget(p) ? BIG_BIDS.chanceTop : BIG_BIDS.chance)) continue
+
+    const [pLo, pHi] = BIG_BIDS.premium
+    const factor = pLo + rng() * (pHi - pLo) + (p.age <= 21 ? BIG_BIDS.youthExtra : 0)
+    const amount = roundK(marketValue(p) * factor)
+    const buyers = bigClubs.filter((c) => c.budget >= amount && !usedClubs.has(c.name))
+    const club = pickWeighted(buyers, (c) => (c.leagueId === home ? BIG_BIDS.homeWeight : 1), rng)
+    if (!club) continue
+
+    usedClubs.add(club.name)
+    const teamId = club.leagueId === home ? (userTeams.find(({ team }) => team.name === club.name)?.team.id ?? -1) : -1
+    offers.push({
+      id: `${game.season}-${game.baseStop}-big-${p.id}`,
+      playerId: p.id,
+      teamId,
+      teamName: club.name,
+      amount,
+      big: true,
+      leagueId: club.leagueId,
+      bidderTier: tierIndexOf(pointsOf(game.clubPoints, club.key, club.prestige)),
+      tried: [],
+    })
+  }
   return offers
+}
+
+/* ---------- Contrarrestar la oferta ---------- */
+// Prima que hay que ofrecerle para que se quede (nivel 0 = estándar, 1 = fuerte)
+export function retainCost(offer: MarketOffer, level: number): number {
+  return roundK(offer.amount * BIG_BIDS.retainCost[level === 0 ? 0 : 1])
+}
+
+// Probabilidad de que acepte quedarse: mejor si tu club es de mayor categoría que el comprador
+export function retainChance(game: Pick<GameState, 'clubPoints' | 'prestige'>, offer: MarketOffer, level: number): number {
+  const edge = userTier(game) - (offer.bidderTier ?? 0)
+  return clamp(BIG_BIDS.retainChance[level === 0 ? 0 : 1] + edge * BIG_BIDS.tierEdge, BIG_BIDS.retainMin, BIG_BIDS.retainMax)
+}
+
+// Riesgo de que fuerce su salida gratis (al terminar la temporada) si rechazas sin ofrecerle nada
+export function walkRisk(game: Pick<GameState, 'clubPoints' | 'prestige'>, offer: MarketOffer): number {
+  const gap = Math.max(0, (offer.bidderTier ?? 0) - userTier(game))
+  return clamp(BIG_BIDS.walkBase + gap * BIG_BIDS.walkPerTier, BIG_BIDS.walkMin, BIG_BIDS.walkMax)
+}
+
+// Los sorteos son fijos para la misma partida y oferta: recargar la página no cambia el resultado
+function offerRoll(game: Pick<GameState, 'seed' | 'season'>, offer: MarketOffer, salt: number): number {
+  return createRng(mixSeed(game.seed, game.season, hash(offer.id), salt))()
+}
+
+export function retainSucceeds(game: GameState, offer: MarketOffer, level: number): boolean {
+  return offerRoll(game, offer, 100 + level) < retainChance(game, offer, level)
+}
+
+export function walkSucceeds(game: GameState, offer: MarketOffer): boolean {
+  return offerRoll(game, offer, 200) < walkRisk(game, offer)
 }

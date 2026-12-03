@@ -4,7 +4,7 @@ import { clamp, normal, pickWeighted } from './rng'
 import type { NatId, NatPool } from './nations'
 import { randomIdentity, talentBonus } from './nations'
 import { academyPool, giantPool, homePool } from './activeLeague'
-import { ACADEMY_ENTRY_AGE, ACADEMY_TIERS, CANTERANO_EVENTS, DECLINE, DEVELOPMENT, MARKET, SALARY, SIGNING, VAL_LIMITS } from './lifetimeConfig'
+import { ACADEMY_CLUB_TIER, ACADEMY_ENTRY_AGE, ACADEMY_TIERS, CANTERANO_EVENTS, DECLINE, DEVELOPMENT, MARKET, SALARY, SIGNING, VAL_LIMITS } from './lifetimeConfig'
 
 /* ---------- Jugador ---------- */
 export interface SimPlayer {
@@ -253,16 +253,25 @@ function between(range: [number, number], rng: Rng): number {
 
 // Potencial de un canterano según su nivel de inversión: campana de Gauss limitada al rango del nivel,
 // con dos eventos raros (fracaso y joya inesperada). Devuelve también qué evento tocó.
-export function rollCanteranoPotential(level: number, rng: Rng): { pot: number; event: 'fracaso' | 'joya' | null; tier: (typeof ACADEMY_TIERS)[number] } {
+export function rollCanteranoPotential(
+  level: number,
+  rng: Rng,
+  clubTier = 0, // categoría de tu club (0 = F ... 6 = S): a más categoría, mejores promesas
+): { pot: number; event: 'fracaso' | 'joya' | null; tier: (typeof ACADEMY_TIERS)[number] } {
   const tier = ACADEMY_TIERS[clamp(level, 0, ACADEMY_TIERS.length - 1)]
-  let pot = clamp(Math.round(tier.mean + normal(rng) * tier.sd), tier.min, tier.max)
+  const C = ACADEMY_CLUB_TIER
+  const mean = tier.mean + clubTier * C.meanPerTier
+  const max = Math.min(C.absoluteMax, Math.round(tier.max + clubTier * C.rangePerTier))
+  const gemCap = Math.min(C.absoluteMax, Math.round(tier.gemCap + clubTier * C.gemCapPerTier))
+  let pot = clamp(Math.round(mean + normal(rng) * tier.sd), tier.min, max)
   const roll = rng()
+  const gemChance = CANTERANO_EVENTS.gemChance + clubTier * C.gemChancePerTier
   let event: 'fracaso' | 'joya' | null = null
   if (roll < CANTERANO_EVENTS.failChance) {
     pot = Math.max(40, Math.round(pot - between(CANTERANO_EVENTS.failDrop, rng)))
     event = 'fracaso'
-  } else if (roll < CANTERANO_EVENTS.failChance + CANTERANO_EVENTS.gemChance) {
-    pot = Math.min(tier.gemCap, Math.round(pot + between(CANTERANO_EVENTS.gemBoost, rng)))
+  } else if (roll < CANTERANO_EVENTS.failChance + gemChance) {
+    pot = Math.min(gemCap, Math.round(pot + between(CANTERANO_EVENTS.gemBoost, rng)))
     event = 'joya'
   }
   return { pot, event, tier }
@@ -277,10 +286,10 @@ function rollPeakAge(rng: Rng): number {
 //  - potencial sorteado según el nivel (ver ACADEMY_TIERS y CANTERANO_EVENTS)
 //  - llega entre 10 y 20 puntos por debajo de su potencial
 //  - su pico real es un 85-100 % del potencial y lo alcanza entre los 22 y los 26 años
-export function newCanterano(id: string, pos: Position, level: number, rng: Rng, pool: NatPool = academyPool()): SimPlayer {
+export function newCanterano(id: string, pos: Position, level: number, rng: Rng, pool: NatPool = academyPool(), clubTier = 0): SimPlayer {
   const who = randomIdentity(rng, pool)
   const age = ACADEMY_ENTRY_AGE[0] + Math.floor(rng() * (ACADEMY_ENTRY_AGE[1] - ACADEMY_ENTRY_AGE[0] + 1))
-  const { pot, tier } = rollCanteranoPotential(level, rng)
+  const { pot, tier } = rollCanteranoPotential(level, rng, clubTier)
   const peak = clamp(Math.round(pot * between(DEVELOPMENT.peakFactor, rng)), 40, pot)
   const rating = clamp(Math.round(pot - between(DEVELOPMENT.entryGap, rng)), 35, peak)
   return {
@@ -386,10 +395,25 @@ export function marketValue(p: SimPlayer): number {
   const [lo, hi] = potentialRange(p)
   const weight = MARKET.potentialWeight[Math.max(16, p.age)] ?? 0
   const effective = p.rating + weight * Math.max(0, (lo + hi) / 2 - p.rating)
-  const base = MARKET.scale * Math.pow(Math.max(0, effective - MARKET.ref), MARKET.exponent)
+  const curve = (e: number) => MARKET.scale * Math.pow(Math.max(0, e - MARKET.ref), MARKET.exponent)
   const decayFrom = declineStartAge(p.pos) - MARKET.ageGrace
   const ageFactor = p.age > decayFrom ? Math.max(MARKET.ageFloor, 1 - (p.age - decayFrom) * MARKET.ageSlope) : 1
+
+  let value = curve(effective) * ageFactor
+  const E = MARKET.elite
+  if (effective >= E.from) {
+    // Élite (Val efectivo 90+): nunca baja del suelo (100 M). Cuanto más alto el valor y más joven, más caro.
+    const youth = E.youthMult[Math.max(16, p.age)] ?? 1
+    const scaled = (1 + E.perPoint * (effective - E.from)) * youth * ageFactor
+    const pastPrime = Math.max(E.veteranFloor, 1 - Math.max(0, p.age - declineStartAge(p.pos)) * E.veteranSlope)
+    value = Math.max(value, E.floor * Math.max(pastPrime, scaled))
+  } else if (effective > E.rampFrom && p.age <= declineStartAge(p.pos)) {
+    // Subida progresiva hacia el suelo de élite (de 85 a 90 el precio se multiplica poco a poco). Los veteranos en declive no la reciben.
+    const t = (effective - E.rampFrom) / (E.from - E.rampFrom)
+    value *= 1 + (E.floor / curve(E.from) - 1) * t * t
+  }
+
   // Superestrellas: si el Val actual o el valor efectivo (Val + potencial) llega al nivel de estrella, cuestan más
   const star = p.rating >= VAL_LIMITS.topStarRating || effective >= VAL_LIMITS.topStarRating ? VAL_LIMITS.topStarPremium : 1
-  return Math.max(MARKET.minValue, Math.round((base * ageFactor * star) / 10_000) * 10_000)
+  return Math.max(MARKET.minValue, Math.round((value * star) / 10_000) * 10_000)
 }

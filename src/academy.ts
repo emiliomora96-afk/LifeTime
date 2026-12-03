@@ -46,12 +46,13 @@ export function generateIntake(
   season: number,
   rng: Rng,
   idPrefix: string = 'u', // los clubes de la IA usan 't<id>' para no repetir ids
+  clubTier: number = 0, // categoría de tu club (0 = F ... 6 = S): a más categoría, mejores promesas
 ): SimPlayer[] {
   const count = intakeSize(level, academy.length, rng)
   const youths: SimPlayer[] = []
   for (let i = 0; i < count; i++) {
     const pos = pickWeighted(POSITION_WEIGHTS, ([, w]) => w, rng)?.[0] ?? 'MED'
-    youths.push(newCanterano(`${idPrefix}-a${season}-${i}`, pos, level, rng, academyPool()))
+    youths.push(newCanterano(`${idPrefix}-a${season}-${i}`, pos, level, rng, academyPool(), clubTier))
   }
   return youths
 }

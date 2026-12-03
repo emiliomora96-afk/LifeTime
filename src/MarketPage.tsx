@@ -9,12 +9,12 @@ import type { Position } from './sample'
 import { formatMoney } from './data'
 import { getUserSquad } from './engine'
 import type { Listing, MarketOffer } from './market'
-import { listWorldMarket, listingKey, marketOpen, negotiateBlocker, quickSalePrice, requiredTierLabel, sellBlocker, userPoints } from './market'
+import { listWorldMarket, listingKey, marketOpen, negotiateBlocker, quickSalePrice, requiredTierLabel, retainChance, retainCost, sellBlocker, userPoints, walkRisk } from './market'
 import NegotiationDialog from './NegotiationDialog'
 import { LEAGUE_IDS, leagueDef } from './leagues'
 import type { LeagueId } from './leagues'
 import { PRESTIGE_TIERS } from './lifetimeConfig'
-import { pointsToNext, tierOfPoints } from './prestigeTier'
+import { pointsToNext, tierLabel, tierOfPoints } from './prestigeTier'
 import { nameParts, potentialLabel } from './players'
 import type { SimPlayer } from './players'
 import { POSITION_ORDER, MAX_SQUAD } from './squads'
@@ -38,16 +38,19 @@ interface Props {
   onBreakNegotiation: (listing: Listing) => void
   onSell: (player: SimPlayer) => void
   onAcceptOffer: (offer: MarketOffer) => void
-  onRejectOffer: (offer: MarketOffer) => void
+  onRejectOffer: (offer: MarketOffer) => string | void
+  onRetainOffer: (offer: MarketOffer, level: number) => string
+  onLetGoOffer: (offer: MarketOffer) => string
 }
 
-export default function Market({ club, game, onBuy, onBreakNegotiation, onSell, onAcceptOffer, onRejectOffer }: Props) {
+export default function Market({ club, game, onBuy, onBreakNegotiation, onSell, onAcceptOffer, onRejectOffer, onRetainOffer, onLetGoOffer }: Props) {
   const [tab, setTab] = useState<Tab>('TODOS')
   const [onlyAffordable, setOnlyAffordable] = useState(false)
   const [onlyWilling, setOnlyWilling] = useState(false)
   const [leagueTab, setLeagueTab] = useState<'todas' | LeagueId>('todas')
   const [negotiating, setNegotiating] = useState<Listing | null>(null)
   const [confirm, setConfirm] = useState<string | null>(null)
+  const [offerNote, setOfferNote] = useState<string>('') // resultado de la última decisión sobre una oferta
 
   const open = marketOpen(game)
   const squad = getUserSquad(game.league)
@@ -123,6 +126,12 @@ export default function Market({ club, game, onBuy, onBreakNegotiation, onSell, 
 
       <LeagueNewsCard game={game} />
 
+      {offerNote ? (
+        <div className="card">
+          <div className="hint">{offerNote}</div>
+        </div>
+      ) : null}
+
       {game.offers.length > 0 && open ? (
         <div className="card">
           <h2>Ofertas recibidas</h2>
@@ -131,14 +140,24 @@ export default function Market({ club, game, onBuy, onBreakNegotiation, onSell, 
               const p = squad.find((s) => s.id === o.playerId)
               if (!p) return null
               const blocker = sellBlocker(game, p)
+              const tried = o.tried ?? []
+              const leagueName = o.leagueId ? leagueDef(o.leagueId) : null
               return (
                 <li key={o.id}>
                   <div>
                     <strong>{p.name}</strong> <span className="pos">{p.pos}</span>
+                    {o.big ? <span className="pos"> ⭐ Club grande</span> : null}
                     <div className="hint">
-                      Oferta de {o.teamName}: {formatMoney(o.amount)} (valoración {p.rating}, {p.age} años)
+                      Oferta de {o.teamName}
+                      {o.big && leagueName ? ` (${leagueName.flag} ${leagueName.name}, categoría ${tierLabel(o.bidderTier ?? 0)})` : ''}: {formatMoney(o.amount)} (valoración {p.rating}, potencial {potentialLabel(p)}, {p.age} años)
                       {blocker ? ` · ${blocker}` : ''}
                     </div>
+                    {o.big ? (
+                      <div className="hint">
+                        Puedes contrarrestarla ofreciéndole más, venderlo, o dejarlo ir. Si rechazas sin ofrecerle nada hay un{' '}
+                        {Math.round(walkRisk(game, o) * 100)} % de riesgo de que se vaya gratis al terminar la temporada.
+                      </div>
+                    ) : null}
                   </div>
                   <div className="row-btns">
                     <button
@@ -147,11 +166,48 @@ export default function Market({ club, game, onBuy, onBreakNegotiation, onSell, 
                       disabled={blocker !== null}
                       onClick={() => ask('o' + o.id, () => onAcceptOffer(o))}
                     >
-                      {confirm === 'o' + o.id ? '¿Confirmar?' : 'Aceptar'}
+                      {confirm === 'o' + o.id ? '¿Confirmar?' : 'Vender'}
                     </button>
-                    <button type="button" className="mini-btn danger" onClick={() => onRejectOffer(o)}>
+                    {o.big
+                      ? [0, 1].map((level) => {
+                          const cost = retainCost(o, level)
+                          const done = tried.includes(level)
+                          const noMoney = club.budget < cost
+                          return (
+                            <button
+                              key={level}
+                              type="button"
+                              className="mini-btn"
+                              disabled={done || noMoney}
+                              title={noMoney ? 'No alcanza el presupuesto' : done ? 'Ya rechazó esta propuesta' : undefined}
+                              onClick={() => ask(`r${level}${o.id}`, () => setOfferNote(onRetainOffer(o, level)))}
+                            >
+                              {confirm === `r${level}${o.id}`
+                                ? '¿Confirmar?'
+                                : `${level === 0 ? 'Ofrecerle más' : 'Oferta fuerte'} · ${formatMoney(cost)} · ${Math.round(retainChance(game, o, level) * 100)} %`}
+                            </button>
+                          )
+                        })
+                      : null}
+                    <button
+                      type="button"
+                      className="mini-btn danger"
+                      onClick={() => {
+                        const note = onRejectOffer(o)
+                        setOfferNote(note ?? '')
+                      }}
+                    >
                       Rechazar
                     </button>
+                    {o.big ? (
+                      <button
+                        type="button"
+                        className="mini-btn danger"
+                        onClick={() => ask('g' + o.id, () => setOfferNote(onLetGoOffer(o)))}
+                      >
+                        {confirm === 'g' + o.id ? '¿Confirmar?' : 'Dejarlo ir'}
+                      </button>
+                    ) : null}
                   </div>
                 </li>
               )
