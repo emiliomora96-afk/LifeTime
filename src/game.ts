@@ -152,6 +152,7 @@ export interface GameState {
   pending: string[] // eventos que faltan por mostrar
   notices: Notice[] // avisos de la parada actual
   answers: Record<string, string> // aviso -> opción elegida
+  notes?: Record<string, string> // aviso -> lo que pasó al responderlo (si aceptó quedarse, si se fue con otro club...)
   investments: Record<InvestArea, number> // nivel 0 a 3 de cada inversión
   scoutOrder: ScoutOrder | null // búsqueda en curso
   leaving: string[] // jugadores que se van al terminar la temporada
@@ -185,6 +186,7 @@ export function initialGame(rng: () => number = Math.random, leagueId: LeagueId 
     pending: [],
     notices: [],
     answers: {},
+    notes: {},
     investments: { ...START_INVESTMENTS },
     scoutOrder: null,
     leaving: [],
@@ -500,6 +502,7 @@ export function advance(game: GameState, rng: () => number = Math.random): GameS
     notices: buildNotices(next, rng),
     offers: buildOffers(next, rng),
     answers: {},
+    notes: {},
     // La búsqueda se entrega en la próxima parada base, no en un evento
     scoutOrder: next.eventId === null ? null : next.scoutOrder,
   }

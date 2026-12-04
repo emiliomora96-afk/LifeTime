@@ -150,7 +150,7 @@ export default function LegacyScreen({ club, game, onImport, onNewGame }: Props)
         title={done ? 'Legado del club' : 'Palmarés y legado'}
         subtitle={
           done
-            ? 'Terminaste las 30 temporadas. Esta es la historia de tu club.'
+            ? `Terminaste las ${TOTAL_SEASONS} temporadas. Esta es la historia de tu club.`
             : `Lo que llevas conseguido (${l.seasons} de ${TOTAL_SEASONS} temporadas). Al terminar la carrera queda como tu legado.`
         }
       />

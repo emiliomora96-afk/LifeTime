@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Club } from './types'
-import { BASE_STOPS, EVENT_STOPS, ROUNDS_PER_SEASON } from './config'
+import { BASE_STOPS, EVENT_STOPS, ROUNDS_PER_SEASON, TOTAL_SEASONS } from './config'
 import type { Notice, NoticeOption } from './config'
 import type { GameState } from './game'
 import type { Tactic } from './engine'
@@ -8,6 +8,8 @@ import { getUserSquad, userSeasonResult } from './engine'
 import type { SimPlayer } from './players'
 import { EUROPE, QUALIFIED_POSITIONS, SUPERCUP, europeInfo, homeQualifiers, userQualification } from './europe'
 import { formatMoney } from './data'
+import { leagueDef } from './leagues'
+import { tierLabel } from './prestigeTier'
 import { seasonExpenses, seasonIncome, total } from './finance'
 import type { Line } from './finance'
 import PageHead from './PageHead'
@@ -27,6 +29,7 @@ import BalonRaceCard from './BalonRaceCard'
 import MiniBoard from './MiniBoard'
 import ActionBar from './ActionBar'
 import ErrorBoundary from './ErrorBoundary'
+import BidsNegotiation, { bidContractTotal, fmtM } from './BidsNegotiation'
 
 // En el cierre los premios de liga y copas van en una sola línea: así el balance no delata si ganaste algún título
 // (los nombres de las copas dependen de la liga de la partida, por eso se arman al usarlos)
@@ -70,6 +73,7 @@ interface Props {
 
 export default function StopScreen({ club, game, onAnswer, onContinue, onTactic, onGoTo }: Props) {
   const [, setCelebrated] = useState(0) // solo fuerza el repintado cuando termina la animación
+  const [negId, setNegId] = useState<string | null>(null) // aviso cuyo menú de negociación está abierto
   const baseIndex = BASE_STOPS.findIndex((s) => s.id === game.baseStop)
   const base = BASE_STOPS[baseIndex] ?? BASE_STOPS[0]
   const event = game.eventId ? EVENT_STOPS.find((e) => e.id === game.eventId) : undefined
@@ -226,7 +230,7 @@ export default function StopScreen({ club, game, onAnswer, onContinue, onTactic,
       {game.finished && (
         <div className="card">
           <h2>Carrera completada</h2>
-          <p>Terminaste las 30 temporadas. Tu club ya tiene su legado: títulos, jugadores históricos y un resumen para compartir.</p>
+          <p>Terminaste las {TOTAL_SEASONS} temporadas. Tu club ya tiene su legado: títulos, jugadores históricos y un resumen para compartir.</p>
           {onGoTo && (
             <button type="button" className="btn inline" onClick={() => onGoTo('legado')}>
               Ver el legado del club →
@@ -388,6 +392,31 @@ export default function StopScreen({ club, game, onAnswer, onContinue, onTactic,
                   return who ? <NoticePlayer player={who} /> : null
                 })()}
                 <p>{notice.text}</p>
+                {notice.bids && notice.bids.length > 0 && (
+                  <div className="bids">
+                    <strong className="bids-title">⭐ Clubes grandes que lo quieren</strong>
+                    <ul className="plain-list">
+                      {notice.bids.map((b) => (
+                        <li key={b.club}>
+                          <span>
+                            {leagueDef(b.leagueId).flag} {b.club} <small className="hint">categoría {tierLabel(b.tier)}</small>
+                          </span>
+                          <strong>
+                            {b.fee !== undefined
+                              ? `Traspaso ${formatMoney(b.fee)}`
+                              : `Prima ${formatMoney(b.bonus ?? 0)} · ${formatMoney(b.salary ?? 0)}/año`}
+                            {b.years ? <small className="hint bids-years"> · {b.years} años{b.fee === undefined ? ` · ${fmtM(bidContractTotal(b))} en total` : ''}</small> : null}
+                          </strong>
+                        </li>
+                      ))}
+                    </ul>
+                    {!locked && (
+                      <button type="button" className="btn inline bn-open" onClick={() => setNegId(notice.id)}>
+                        🤝 Negociar
+                      </button>
+                    )}
+                  </div>
+                )}
                 <div className="options">
                   {notice.options.map((opt) => {
                     const cost = opt.budget ?? 0
@@ -416,7 +445,7 @@ export default function StopScreen({ club, game, onAnswer, onContinue, onTactic,
                     )
                   })}
                 </div>
-                {locked && <p className="hint">Decisión tomada.</p>}
+                {locked && <p className="hint">{game.notes?.[notice.id] ?? 'Decisión tomada.'}</p>}
               </div>
             )
           })}
@@ -475,6 +504,11 @@ export default function StopScreen({ club, game, onAnswer, onContinue, onTactic,
           Continuar →
         </button>
       </div>
+      {(() => {
+        const open = negId ? game.notices.find((n) => n.id === negId) : undefined
+        if (!open || game.answers[open.id] !== undefined) return null
+        return <BidsNegotiation club={club} game={game} notice={open} onAnswer={onAnswer} onClose={() => setNegId(null)} />
+      })()}
       <ActionBar
         label={game.finished ? 'Carrera completada' : pendingRequired > 0 ? `Faltan ${pendingRequired} decisión${pendingRequired === 1 ? '' : 'es'}` : continueLabel}
         note={pendingRequired > 0 ? 'Responde los avisos obligatorios para seguir.' : undefined}

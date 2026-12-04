@@ -1,6 +1,6 @@
 import type { Club } from './types'
 
-export const TOTAL_SEASONS = 30
+export const TOTAL_SEASONS = 100
 export const START_PRESTIGE = 10
 
 export interface Stop {

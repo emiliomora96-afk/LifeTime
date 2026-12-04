@@ -27,7 +27,7 @@ import { GAME_KEY, advance, hasCompatibleSave, initialGame, loadGame, saveGame }
 import type { GameState, ScoutOrder } from './game'
 import { addUserPlayer, getUserSquad, removeUserPlayer, setUserAutoLineup, swapUserStarters } from './engine'
 import type { Listing, MarketOffer } from './market'
-import { buyBlocker, negotiationLockKey, quickBuyer, quickSalePrice, retainCost, retainSucceeds, sellBlocker, sellPlayer, sellYouth, signPlayer, walkRisk, walkSucceeds, youthSellBlocker } from './market'
+import { bidRoll, buyBlocker, negotiationLockKey, quickBuyer, quickSalePrice, retainCost, retainSucceeds, sellBlocker, sellPlayer, sellYouth, signPlayer, walkRisk, walkSucceeds, youthSellBlocker } from './market'
 import type { SimPlayer } from './players'
 import { MAX_SQUAD } from './squads'
 import type { Tactic } from './engine'
@@ -69,7 +69,7 @@ export default function App({ onExitToMenu }: { onExitToMenu?: () => void }) {
     if (club) persistClub(club)
   }, [game, club])
 
-  // Al terminar la temporada 30 se abre el legado
+  // Al terminar la última temporada (TOTAL_SEASONS) se abre el legado
   useEffect(() => {
     if (game.finished) setSection('legado')
   }, [game.finished])
@@ -113,20 +113,29 @@ export default function App({ onExitToMenu }: { onExitToMenu?: () => void }) {
 
   function handleAnswer(notice: Notice, option: NoticeOption) {
     if (!club || game.answers[notice.id] !== undefined) return
-    const cost = option.budget ?? 0
-    if (cost < 0 && club.budget + cost < 0) return
+    const planned = option.budget ?? 0
+    if (planned < 0 && club.budget + planned < 0) return
+
+    // Las opciones con riesgo (igualar a un club grande, convencer a quien quiere irse) se sortean con la semilla de la partida:
+    // si el jugador no acepta, no se cobra nada y se va al terminar la temporada
+    const accepted = option.chance === undefined || bidRoll(game, notice.id, option.id) < option.chance
+    const cost = accepted ? planned : 0
     if (cost !== 0) updateBudget(club, cost)
 
     let league = game.league
-    if (option.addPlayer) league = addUserPlayer(league, option.addPlayer)
-    if (option.removePlayerId) league = removeUserPlayer(league, option.removePlayerId)
-    const leaving = option.leaveAtEndId ? [...game.leaving, option.leaveAtEndId] : game.leaving
+    if (accepted && option.addPlayer) league = addUserPlayer(league, option.addPlayer)
+    if (accepted && option.removePlayerId) league = removeUserPlayer(league, option.removePlayerId)
+    let leaving = game.leaving
+    const leaver = accepted ? option.leaveAtEndId : option.failLeaveId
+    if (leaver && !leaving.includes(leaver)) leaving = [...leaving, leaver]
+    const note = accepted ? option.okNote : option.failNote
 
     setGame({
       ...game,
       league,
       leaving,
       answers: { ...game.answers, [notice.id]: option.id },
+      notes: note ? { ...(game.notes ?? {}), [notice.id]: note } : game.notes,
     })
   }
 

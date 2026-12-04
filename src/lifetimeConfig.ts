@@ -283,6 +283,39 @@ export const BIG_BIDS = {
   walkMax: 0.6,
 }
 
+/* ---------- Clubes grandes a por tus jugadores cuando se acaba el contrato o quieren irse ---------- */
+// Aparecen dentro del propio aviso de la parada: ofrecen dinero de verdad y, si no los igualas, el jugador se va con ellos.
+export const CONTRACT_BIDS = {
+  maxBids: 3, // clubes que pujan por un mismo jugador como máximo
+  // probabilidad de que algún club grande vaya a por él: promesas y estrellas, buenos jugadores y el resto
+  chanceTarget: 0.85,
+  chanceGood: 0.7,
+  chanceOther: 0.35,
+  goodRating: 76, // desde este Val cuenta como "buen jugador"
+  // Contrato terminado (queda libre): prima de fichaje como múltiplo de la prima normal de renovación, y sueldo anual ofrecido
+  bonusFactor: [1.2, 2.2] as [number, number],
+  salaryFactor: [1.1, 1.5] as [number, number],
+  // Quiere irse (traspaso): lo que paga el club, como múltiplo del valor de mercado
+  feeFactor: [1.0, 1.35] as [number, number],
+  // Probabilidad de que se quede con tu prima (contrato terminado): depende de cuánto ofreces frente a la mejor puja
+  stay: {
+    base: 0.45,
+    perRatio: 1.2, // por cada 1,0 de diferencia entre tu prima y la mejor puja (en proporción)
+    ratioFloor: 0.7, // con una prima del 70 % de la mejor puja, la probabilidad es la base
+    ratioCap: 1.4, // ofrecer más del 140 % de la mejor puja ya no suma
+    tierEdge: 0.04, // por cada escalón que tu club supera (o le falta) al mejor postor
+    min: 0.05,
+    max: 0.97,
+  },
+  matchExtra: 1.25, // "superar la oferta" = la mejor puja por este factor
+  // Convencer a quien quiere irse (se paga con prima de contrato). Nivel 0 = estándar, nivel 1 = fuerte
+  convinceCost: [2, 3.5] as [number, number], // múltiplo de la prima normal de renovación
+  convinceChance: [0.5, 0.8] as [number, number],
+  convinceTierEdge: 0.04,
+  convinceMin: 0.1,
+  convinceMax: 0.92,
+}
+
 /* ---------- 6. Validación (simulación sin interfaz) ---------- */
 export const SIM = {
   checkpoints: [1, 20, 50, 100],

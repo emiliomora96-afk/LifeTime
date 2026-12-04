@@ -1,0 +1,45 @@
+/* ---------- Menú de negociación con los clubes grandes (avisos de contrato y de salida) ---------- */
+.bn-body { display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
+.bn-lead { margin: 0; font-size: 0.9rem; color: var(--muted); }
+.bn-sec { margin: 4px 0 0; font-size: 1rem; }
+
+.bn-offers, .bn-mine { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.bn-offer { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); }
+.bn-offer.best { border-color: #facc15; background: rgba(250, 204, 21, 0.07); }
+.bn-best { position: absolute; top: -9px; right: 12px; padding: 1px 10px; border-radius: 99px; background: #facc15; color: #1f2937; font-size: 0.7rem; font-weight: 800; }
+
+.bn-club { display: flex; align-items: center; gap: 12px; }
+.bn-club > :first-child { flex: none; }
+.bn-club-id { display: flex; flex-direction: column; min-width: 0; }
+.bn-club-id strong { font-size: 1rem; overflow-wrap: anywhere; }
+.bn-club-id small { color: var(--muted); font-size: 0.78rem; }
+
+.bn-contract { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.bn-total { display: flex; flex-direction: column; line-height: 1.15; }
+.bn-total strong { font-size: 1.35rem; }
+.bn-total span { font-size: 1.05rem; font-weight: 700; color: #facc15; }
+.bn-lines { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; }
+.bn-lines > div { display: flex; flex-direction: column; }
+.bn-lines dt { font-size: 0.62rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.bn-lines dd { margin: 0; font-size: 0.85rem; font-weight: 600; }
+.bn-sell { flex: none; width: 100%; }
+
+.bn-opt { width: 100%; display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font: inherit; cursor: pointer; }
+.bn-opt:hover:not(:disabled) { border-color: var(--accent); }
+.bn-opt:disabled { opacity: 0.5; cursor: not-allowed; }
+.bn-opt-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.bn-vs { font-size: 0.78rem; font-weight: 700; }
+.bn-vs.up { color: #22c55e; }
+.bn-vs.down { color: #f59e0b; }
+.bn-chance { display: flex; align-items: center; gap: 10px; font-size: 0.8rem; color: var(--muted); }
+.bn-chance-bar { flex: 1; height: 8px; border-radius: 99px; background: var(--bg); overflow: hidden; }
+.bn-chance-bar i { display: block; height: 100%; background: var(--accent); }
+
+/* Botón "Negociar" dentro del aviso */
+.bn-open { margin-top: 4px; width: 100%; }
+.bids .bids-years { color: var(--muted); font-weight: 400; }
+
+@media (min-width: 720px) {
+  .bn-body { padding: 16px; }
+  .bn-sell { width: auto; align-self: flex-end; }
+}

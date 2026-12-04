@@ -27,11 +27,11 @@ function playAll(seed: number): GameState {
   }
   let g = initialGame(rng)
   let guard = 0
-  while (!g.finished && guard++ < 600) g = advance(g, rng)
+  while (!g.finished && guard++ < 4000) g = advance(g, rng)
   return g
 }
 
-describe('Paso 10: 30 temporadas seguidas', () => {
+describe('Paso 10: carrera completa de temporadas seguidas', () => {
   const g = playAll(5)
 
   it('la partida llega al final sin romperse', () => {

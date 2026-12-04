@@ -1,8 +1,9 @@
 import type { SimPlayer } from './players'
 import { ACADEMY_COSTS } from './lifetimeConfig'
+import type { LeagueId } from './leagues'
 
 export const ROUNDS_PER_SEASON = 38
-export const TOTAL_SEASONS = 30
+export const TOTAL_SEASONS = 100
 
 export type BaseStopId = 'verano' | 'invierno' | 'cierre'
 
@@ -54,6 +55,22 @@ export interface NoticeOption {
   addPlayer?: SimPlayer // el jugador se une al primer equipo
   removePlayerId?: string // el jugador sale del club ahora
   leaveAtEndId?: string // el jugador se va cuando termine la temporada
+  // Opciones con riesgo (convencerlo o igualar a un club grande): se sortea al elegirla, siempre con el mismo resultado
+  chance?: number // 0 a 1: probabilidad de que el jugador acepte
+  failLeaveId?: string // si no acepta, se va al terminar la temporada y no se cobra nada
+  okNote?: string // lo que se muestra si acepta
+  failNote?: string // lo que se muestra si no acepta
+}
+
+// Puja de un club grande por el jugador de un aviso (contrato terminado: prima y sueldo; quiere irse: traspaso)
+export interface NoticeBid {
+  club: string
+  leagueId: LeagueId
+  tier: number // categoría del club (escalón F a S)
+  bonus?: number // prima de fichaje (contrato terminado)
+  salary?: number // sueldo anual que ofrece (contrato terminado)
+  fee?: number // lo que paga por el traspaso (quiere irse)
+  years?: number // años de contrato que ofrece al jugador
 }
 
 export interface Notice {
@@ -64,6 +81,7 @@ export interface Notice {
   text: string
   required: boolean // si es true, no se puede continuar sin responder
   player?: SimPlayer // el jugador del que trata el aviso: se muestra su ficha en la tarjeta
+  bids?: NoticeBid[] // clubes grandes que lo quieren y lo que ofrecen
   options: NoticeOption[]
 }
 

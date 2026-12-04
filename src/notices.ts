@@ -6,6 +6,9 @@ import type { SimPlayer } from './players'
 import { generateScoutTarget, marketValue, playerSalary, potentialLabel } from './players'
 import { clamp } from './rng'
 import type { GameState, ScoutOrder } from './game'
+import { CONTRACT_BIDS } from './lifetimeConfig'
+import { bidRoll, contractBids, convinceChance, stayChance, worldClubs } from './market'
+import type { WorldClubInfo } from './market'
 
 function tag(game: GameState): string {
   return `${game.season}-${game.eventId ?? game.baseStop}`
@@ -66,30 +69,75 @@ function injuryNotice(game: GameState, squad: SimPlayer[], used: Set<string>, rn
   }
 }
 
-function contractNotices(game: GameState, squad: SimPlayer[], used: Set<string>, rng: () => number): Notice[] {
+const pct = (n: number) => `${Math.round(n * 100)} %`
+const roundK = (n: number) => Math.round(n / 1000) * 1000
+
+function contractNotices(game: GameState, squad: SimPlayer[], used: Set<string>, rng: () => number, clubs: WorldClubInfo[]): Notice[] {
   const notices: Notice[] = []
   for (let i = 0; i < 2; i++) {
     const p = pickFrom(squad, used, rng)
     if (!p) break
+    const id = `${tag(game)}-contrato-${p.id}`
+    const base = bonus(p)
+    const bids = contractBids(game, p, 'contrato', base, clubs)
+    const best = bids[0]
+
+    // Sin clubes grandes detrás: la renovación de siempre
+    if (!best || !best.bonus) {
+      notices.push({
+        id,
+        kind: 'contrato',
+        icon: '📝',
+        title: `${p.name}: su contrato termina esta temporada`,
+        text: `${describe(p)}. Decide ahora si se queda o se va cuando acabe la temporada.`,
+        required: true,
+        player: p,
+        options: [
+          {
+            id: 'renovar',
+            label: 'Renovar el contrato',
+            detail: `Prima de renovación de ${formatMoney(base)} (cobra ${formatMoney(playerSalary(p))} al año)`,
+            budget: -base,
+          },
+          { id: 'dejar', label: 'Dejar que se vaya al terminar', detail: 'Tendrás que buscar reemplazo', leaveAtEndId: p.id },
+        ],
+      })
+      continue
+    }
+
+    // Con clubes grandes pujando: hay que competir con dinero. Si no aceptas lo suficiente, se va libre con el mejor postor.
+    const stay = (cost: number, label: string, optId: string): NoticeOption => {
+      const chance = stayChance(game, cost, bids)
+      return {
+        id: optId,
+        label,
+        detail: `Prima de ${formatMoney(cost)}. Se queda con probabilidad ${pct(chance)}; si prefiere irse, no pagas nada.`,
+        budget: -cost,
+        chance,
+        failLeaveId: p.id,
+        okNote: `${p.name} acepta tu prima y renueva.`,
+        failNote: `${p.name} prefiere la oferta de ${best.club} y se marchará al terminar la temporada. No pagaste nada.`,
+      }
+    }
+    const beat = roundK(best.bonus * CONTRACT_BIDS.matchExtra)
+    const n = bids.length
     notices.push({
-      id: `${tag(game)}-contrato-${p.id}`,
+      id,
       kind: 'contrato',
       icon: '📝',
-      title: `${p.name}: su contrato termina esta temporada`,
-      text: `${describe(p)}. Decide ahora si se queda o se va cuando acabe la temporada.`,
+      title: `${p.name}: su contrato termina y ${n === 1 ? 'un club grande lo quiere' : `${n} clubes grandes lo quieren`}`,
+      text: `${describe(p)}. Cuando acabe la temporada queda libre y estos clubes le ofrecen dinero para llevárselo. Si no está conforme con lo que le ofreces, se va con ellos.`,
       required: true,
       player: p,
+      bids,
       options: [
-        {
-          id: 'renovar',
-          label: 'Renovar el contrato',
-          detail: `Prima de renovación de ${formatMoney(bonus(p))} (cobra ${formatMoney(playerSalary(p))} al año)`,
-          budget: -bonus(p),
-        },
+        stay(base, 'Renovar con la prima de siempre', 'renovar'),
+        stay(best.bonus, `Igualar a ${best.club}`, 'igualar'),
+        stay(beat, `Superar a ${best.club}`, 'superar'),
         {
           id: 'dejar',
-          label: 'Dejar que se vaya al terminar',
-          detail: 'Tendrás que buscar reemplazo',
+          label: `Dejar que se vaya a ${best.club}`,
+          detail: 'Sin coste. Tendrás que buscar reemplazo',
           leaveAtEndId: p.id,
         },
       ],
@@ -98,39 +146,74 @@ function contractNotices(game: GameState, squad: SimPlayer[], used: Set<string>,
   return notices
 }
 
-function leaveNotice(game: GameState, squad: SimPlayer[], used: Set<string>, rng: () => number): Notice | null {
+function leaveNotice(game: GameState, squad: SimPlayer[], used: Set<string>, rng: () => number, clubs: WorldClubInfo[]): Notice | null {
   if (rng() >= 0.25) return null
   const p = pickFrom(squad.filter((q) => q.starter), used, rng)
   if (!p) return null
-  const fee = Math.round((marketValue(p) * 0.7) / 10_000) * 10_000
+  const id = `${tag(game)}-salida-${p.id}`
+  const base = bonus(p)
+  const bids = contractBids(game, p, 'salida', base, clubs)
+
+  // Sin pujas: se vende a un precio fijo y convencerlo siempre funciona (como antes)
+  if (bids.length === 0) {
+    const fee = Math.round((marketValue(p) * 0.7) / 10_000) * 10_000
+    return {
+      id,
+      kind: 'salida',
+      icon: '🚪',
+      title: `${p.name} quiere irse del club`,
+      text: `${describe(p)}. Dice que busca un nuevo reto.`,
+      required: true,
+      player: p,
+      options: [
+        {
+          id: 'convencer',
+          label: 'Convencerlo con un mejor contrato',
+          detail: `Prima de ${formatMoney(base * 2)}`,
+          budget: -base * 2,
+        },
+        { id: 'vender', label: 'Venderlo ahora', detail: `Ingresas ${formatMoney(fee)}`, budget: fee, removePlayerId: p.id },
+        { id: 'dejar', label: 'Dejarlo marchar al final de la temporada', detail: 'Sin ingreso', leaveAtEndId: p.id },
+      ],
+    }
+  }
+
+  // Con clubes grandes detrás: cada uno paga un traspaso real. Convencerlo es una apuesta.
+  const best = bids[0]
+  const convince = (level: number): NoticeOption => {
+    const cost = roundK(base * CONTRACT_BIDS.convinceCost[level])
+    const chance = convinceChance(game, bids, level)
+    return {
+      id: level === 0 ? 'convencer' : 'convencer-fuerte',
+      label: level === 0 ? 'Convencerlo con un mejor contrato' : 'Convencerlo con un contrato muy superior',
+      detail: `Prima de ${formatMoney(cost)}. Acepta quedarse con probabilidad ${pct(chance)}; si no, se irá gratis al terminar la temporada y no pagas nada.`,
+      budget: -cost,
+      chance,
+      failLeaveId: p.id,
+      okNote: `${p.name} rechaza a los clubes que lo querían y se queda.`,
+      failNote: `${p.name} no se deja convencer: se marchará gratis al terminar la temporada. No pagaste nada.`,
+    }
+  }
   return {
-    id: `${tag(game)}-salida-${p.id}`,
+    id,
     kind: 'salida',
     icon: '🚪',
-    title: `${p.name} quiere irse del club`,
-    text: `${describe(p)}. Dice que busca un nuevo reto.`,
+    title: `${p.name} quiere irse y ${bids.length === 1 ? 'un club grande paga por él' : `${bids.length} clubes grandes pagan por él`}`,
+    text: `${describe(p)}. Busca un nuevo reto y estos clubes han puesto dinero sobre la mesa. Puedes venderlo al que más pague o intentar retenerlo.`,
     required: true,
     player: p,
+    bids,
     options: [
-      {
-        id: 'convencer',
-        label: 'Convencerlo con un mejor contrato',
-        detail: `Prima de ${formatMoney(bonus(p) * 2)}`,
-        budget: -bonus(p) * 2,
-      },
-      {
-        id: 'vender',
-        label: 'Venderlo ahora',
-        detail: `Ingresas ${formatMoney(fee)}`,
-        budget: fee,
+      ...bids.map((b) => ({
+        id: `vender-${b.club}`,
+        label: `Venderlo a ${b.club}`,
+        detail: `Ingresas ${formatMoney(b.fee ?? 0)}${b === best ? ' (la mejor oferta)' : ''}`,
+        budget: b.fee ?? 0,
         removePlayerId: p.id,
-      },
-      {
-        id: 'dejar',
-        label: 'Dejarlo marchar al final de la temporada',
-        detail: 'Sin ingreso',
-        leaveAtEndId: p.id,
-      },
+      })),
+      convince(0),
+      convince(1),
+      { id: 'dejar', label: 'Dejarlo marchar al final de la temporada', detail: 'Sin ingreso', leaveAtEndId: p.id },
     ],
   }
 }
@@ -216,19 +299,20 @@ export function buildNotices(game: GameState, rng: () => number): Notice[] {
   }
 
   const used = new Set<string>()
+  const clubs = worldClubs(game) // los clubes de las 5 ligas: de ahí salen los que pujan por tus jugadores
   const list: (Notice | null)[] = []
   if (game.baseStop === 'verano') {
     list.push(scoutNotice(game, rng))
-    list.push(leaveNotice(game, squad, used, rng))
+    list.push(leaveNotice(game, squad, used, rng, clubs))
   } else if (game.baseStop === 'invierno') {
     list.push(injuryNotice(game, squad, used, rng))
     list.push(scoutNotice(game, rng))
-    list.push(...contractNotices(game, squad, used, rng))
-    list.push(leaveNotice(game, squad, used, rng))
+    list.push(...contractNotices(game, squad, used, rng, clubs))
+    list.push(leaveNotice(game, squad, used, rng, clubs))
   } else {
     list.push(injuryNotice(game, squad, used, rng))
     list.push(scoutNotice(game, rng))
-    list.push(leaveNotice(game, squad, used, rng))
+    list.push(leaveNotice(game, squad, used, rng, clubs))
   }
   return list.filter((n): n is Notice => n !== null)
 }

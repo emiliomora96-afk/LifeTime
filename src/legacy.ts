@@ -12,7 +12,7 @@ import { BALON, balonWinner } from './balonDeOro'
 
 /* ==========================================================================
    Paso 10: legado. Todo sale del historial de la partida (game.history y game.legends),
-   así que funciona a mitad de carrera igual que al terminar las 30 temporadas.
+   así que funciona a mitad de carrera igual que al terminar todas las temporadas.
    ========================================================================== */
 
 export interface Legacy {
@@ -44,7 +44,10 @@ export interface Legacy {
 const EMPTY_VERDICT = { title: 'Proyecto en marcha', text: 'Aún queda mucha historia por escribir.' }
 
 // Veredicto según lo conseguido (ajustable aquí)
-function verdictFor(score: number, finished: boolean): { title: string; text: string } {
+// Los umbrales están pensados para 30 temporadas: se escalan con la duración de la carrera
+const SCALE = TOTAL_SEASONS / 30
+function verdictFor(rawScore: number, finished: boolean): { title: string; text: string } {
+  const score = rawScore / SCALE
   if (score >= 90) return { title: 'Dinastía legendaria', text: `Dominaste ${activeLeague().name} y Europa: tu club entra en la historia del fútbol.` }
   if (score >= 55) return { title: 'Potencia continental', text: 'Títulos nacionales y copas europeas: un club temido en todo el continente.' }
   if (score >= 30) return { title: 'Potencia nacional', text: `Tu club se asentó entre los grandes de ${activeLeague().name} y dejó su huella.` }

@@ -3,12 +3,13 @@ import type { BaseStopId } from './config'
 import type { LeagueState, Level, SimTeam } from './engine'
 import { USER_ID, getUserSquad } from './engine'
 import type { SimPlayer } from './players'
-import { marketValue, newSigning, potentialRange } from './players'
+import { marketValue, newSigning, playerSalary, potentialRange } from './players'
 import { MAX_SQUAD, FORMATION_COUNT, SQUAD_TEMPLATE, pickStarters, repairStarters, squadStrength } from './squads'
 import type { Position } from './sample'
 import { clamp, createRng, mixSeed, pickOne, pickWeighted, shuffle } from './rng'
 import { GIANT_PREMIUM, askingPriceFor, fillLevel, leagueMean } from './aiclubs'
-import { BIG_BIDS, MARKET, NEGOTIATION } from './lifetimeConfig'
+import { BIG_BIDS, CONTRACT_BIDS, MARKET, NEGOTIATION } from './lifetimeConfig'
+import type { NoticeBid } from './config'
 import type { Rng } from './rng'
 import { DEFAULT_LEAGUE } from './leagues'
 import type { LeagueId } from './leagues'
@@ -444,4 +445,78 @@ export function retainSucceeds(game: GameState, offer: MarketOffer, level: numbe
 
 export function walkSucceeds(game: GameState, offer: MarketOffer): boolean {
   return offerRoll(game, offer, 200) < walkRisk(game, offer)
+}
+
+/* ---------- Clubes grandes en los avisos de contrato y de salida ---------- */
+// Cuando un jugador termina contrato o quiere irse, los clubes grandes pujan de verdad por él:
+// contrato terminado -> prima de fichaje y sueldo (queda libre); quiere irse -> traspaso.
+// Todo sale de la semilla de la partida: recargar la página no cambia ni los clubes ni las cifras.
+// Años de contrato que ofrece un club (2 a 5). Sale del nombre del club y del jugador: no usa el azar de la partida.
+export function contractYears(clubName: string, playerId: string): number {
+  return 2 + (hash(`${clubName}:${playerId}:years`) % 4)
+}
+
+export function contractBids(
+  game: GameState,
+  p: SimPlayer,
+  kind: 'contrato' | 'salida',
+  bonusBase: number, // prima normal de renovación del jugador
+  clubs: WorldClubInfo[] = worldClubs(game),
+): NoticeBid[] {
+  const C = CONTRACT_BIDS
+  const rng = createRng(mixSeed(game.seed, game.season, hash(`${kind}:${p.id}`)))
+  const chance = isBigClubTarget(p) ? C.chanceTarget : p.rating >= C.goodRating ? C.chanceGood : C.chanceOther
+  if (rng() >= chance) return []
+
+  const big = clubs.filter((c) => c.prestige >= BIG_BIDS.minPrestige)
+  const home = homeLeagueOf(game)
+  const wanted = 1 + Math.floor(rng() * C.maxBids)
+  const bids: NoticeBid[] = []
+  const used = new Set<string>()
+  for (let i = 0; i < wanted; i++) {
+    const club = pickWeighted(big.filter((c) => !used.has(c.name)), (c) => (c.leagueId === home ? BIG_BIDS.homeWeight : 1), rng)
+    if (!club) break
+    used.add(club.name)
+    const tier = tierIndexOf(pointsOf(game.clubPoints, club.key, club.prestige))
+    if (kind === 'contrato') {
+      const [bLo, bHi] = C.bonusFactor
+      const [sLo, sHi] = C.salaryFactor
+      const bonus = roundK(bonusBase * (bLo + rng() * (bHi - bLo)))
+      const salary = roundK(playerSalary(p) * (sLo + rng() * (sHi - sLo)))
+      const years = contractYears(club.name, p.id)
+      if (club.budget >= bonus) bids.push({ club: club.name, leagueId: club.leagueId, tier, bonus, salary, years })
+    } else {
+      const [fLo, fHi] = C.feeFactor
+      const fee = roundK(marketValue(p) * (fLo + rng() * (fHi - fLo)))
+      // Contrato que el club le daría al jugador (solo para mostrarlo: lo que se cobra es el traspaso)
+      const years = contractYears(club.name, p.id)
+      const salary = roundK(playerSalary(p) * (1.1 + (hash(`${club.name}:${p.id}:sal`) % 41) / 100))
+      if (club.budget >= fee) bids.push({ club: club.name, leagueId: club.leagueId, tier, fee, salary, years })
+    }
+  }
+  return bids.sort((a, b) => (b.bonus ?? b.fee ?? 0) - (a.bonus ?? a.fee ?? 0))
+}
+
+// Probabilidad de que el jugador se quede si le ofreces esta prima, frente a la mejor puja (sin pujas, siempre se queda)
+export function stayChance(game: Pick<GameState, 'clubPoints' | 'prestige'>, offerBonus: number, bids: NoticeBid[]): number {
+  const best = bids[0]
+  if (!best || !best.bonus) return 1
+  const S = CONTRACT_BIDS.stay
+  const ratio = Math.min(offerBonus / best.bonus, S.ratioCap)
+  const edge = userTier(game) - best.tier
+  return clamp(S.base + (ratio - S.ratioFloor) * S.perRatio + edge * S.tierEdge, S.min, S.max)
+}
+
+// Probabilidad de convencer a quien quiere irse (nivel 0 = estándar, 1 = fuerte). Sin pujas, siempre acepta
+export function convinceChance(game: Pick<GameState, 'clubPoints' | 'prestige'>, bids: NoticeBid[], level: number): number {
+  const best = bids[0]
+  if (!best) return 1
+  const C = CONTRACT_BIDS
+  const edge = userTier(game) - best.tier
+  return clamp(C.convinceChance[level === 0 ? 0 : 1] + edge * C.convinceTierEdge, C.convinceMin, C.convinceMax)
+}
+
+// El sorteo de una opción es fijo para la misma partida y aviso: no se puede recargar para mejorar el resultado
+export function bidRoll(game: Pick<GameState, 'seed' | 'season'>, noticeId: string, optionId: string): number {
+  return createRng(mixSeed(game.seed, game.season, hash(noticeId), hash(optionId)))()
 }
