@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { generatePortraitSpec } from './generator';
-import { drawPortrait, type PortraitKit } from './renderer';
+import { drawPortrait, drawPortraitCached, type PortraitKit } from './renderer';
 
 export interface PlayerPortraitProps {
   /** id o nombre estable del jugador: el mismo valor da siempre la misma cara. */
@@ -14,6 +14,8 @@ export interface PlayerPortraitProps {
   kit?: PortraitKit;
 }
 
+const MAX_REINTENTOS = 4;
+
 export function PlayerPortrait({ seed, nationality, age, size = 160, className, kit }: PlayerPortraitProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const spec = useMemo(() => generatePortraitSpec(seed, nationality, age), [seed, nationality, age]);
@@ -26,17 +28,49 @@ export function PlayerPortrait({ seed, nationality, age, size = 160, className, 
     const canvas = canvasRef.current;
     if (!canvas) return;
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let intento = 0;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const px = Math.round(size * dpr);
     canvas.width = px;
     canvas.height = px;
-    const ctx = canvas.getContext('2d');
+    // Lienzo en memoria normal (CPU): los de la tarjeta gráfica tienen un tope y, al cambiar de pestaña, los
+    // que ya no se ven tardan en liberarse; los nuevos se quedaban en blanco.
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
-    drawPortrait(ctx, spec, px, kitStable).catch((e) => {
-      if (!cancelled) console.error(e);
-    });
+    // Al salir de la pestaña (o cambiar de tamaño) se libera su memoria al instante
+    const liberar = () => {
+      canvas.width = 0;
+      canvas.height = 0;
+    };
+
+    // Si ya se dibujó antes (p. ej. al volver a la pestaña), sale al instante de la caché
+    if (drawPortraitCached(ctx, spec, px, kitStable)) {
+      return () => {
+        cancelled = true;
+        liberar();
+      };
+    }
+
+    const dibujar = () => {
+      drawPortrait(ctx, spec, px, kitStable, () => !cancelled)
+        .then((ok) => {
+          // Si no se pudo (imagen que falló o navegador con poca memoria), se reintenta en un momento
+          if (!ok && !cancelled && intento < MAX_REINTENTOS) {
+            intento++;
+            timer = setTimeout(dibujar, 400 * intento);
+          }
+        })
+        .catch((e) => {
+          if (!cancelled) console.error(e);
+        });
+    };
+    dibujar();
+
     return () => {
       cancelled = true;
+      if (timer) clearTimeout(timer);
+      liberar();
     };
   }, [spec, size, kitStable]);
 

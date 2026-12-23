@@ -30,6 +30,10 @@ export const VAL_TARGETS = {
 export const START = {
   // Cuántos clubes por liga arrancan como ÉLITE (los N mejores de 1.ª). Solo define el punto de partida.
   eliteClubsPerLeague: 4,
+  // Puntos de Val extra con los que arrancan los gigantes, para que compitan en la Lifetime Champions League.
+  // eliteBoost vale para cualquier club élite; los de la lista usan su propio valor (Real Madrilia es el mejor).
+  eliteBoost: 0.5,
+  starBoost: { 'Real Madrilia': 2.5, 'FC Barcelonía': 1.5 } as Record<string, number>,
   // Tamaño del "grupo de los mejores" que se usa para medir si un club pequeño llegó a gigante
   topGroupSize: 6,
 
@@ -46,7 +50,7 @@ export const START = {
   // Presupuesto, prestigio y cantera/estadio iniciales según el tipo de club.
   // elite = categoría de partida (gigantes). El resto son clubes normales: dinero moderado o bajo.
   profiles: {
-    elite: { budget: 150_000_000, prestige: 70, academy: 3, stadium: 3 },
+    elite: { budget: 1_000_000_000, prestige: 70, academy: 3, stadium: 3 },
     grande: { budget: 30_000_000, prestige: 45, academy: 2, stadium: 2 },
     aspirante: { budget: 13_500_000, prestige: 30, academy: 2, stadium: 1 },
     media: { budget: 9_000_000, prestige: 20, academy: 1, stadium: 1 },

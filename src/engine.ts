@@ -180,12 +180,18 @@ export function goalEvents(team: SimTeam, goals: number, rng: Rng, from = 1, spa
   return events
 }
 
-export function simulateMatch(home: SimTeam, away: SimTeam, round: number, rng: Rng): MatchResult {
-  const lamHome = clamp(BASE_GOALS * HOME_FACTOR * Math.exp(STRENGTH_SENSITIVITY * (attack(home) - defense(away))), 0.15, 5)
-  const lamAway = clamp(BASE_GOALS * AWAY_FACTOR * Math.exp(STRENGTH_SENSITIVITY * (attack(away) - defense(home))), 0.15, 5)
-  const hg = poisson(lamHome, rng)
-  const ag = poisson(lamAway, rng)
+// Goles esperados de cada equipo (neutral: campo neutral, sin ventaja de local). Los usan la liga y los partidos grandes.
+export function matchLambdas(home: SimTeam, away: SimTeam, neutral = false): [number, number] {
+  const hf = neutral ? 1 : HOME_FACTOR
+  const af = neutral ? 1 : AWAY_FACTOR
+  return [
+    clamp(BASE_GOALS * hf * Math.exp(STRENGTH_SENSITIVITY * (attack(home) - defense(away))), 0.15, 5),
+    clamp(BASE_GOALS * af * Math.exp(STRENGTH_SENSITIVITY * (attack(away) - defense(home))), 0.15, 5),
+  ]
+}
 
+// Estadísticas de un partido ya decidido (posesión, tiros, córners...)
+export function matchStats(home: SimTeam, away: SimTeam, lamHome: number, lamAway: number, hg: number, ag: number, rng: Rng): MatchStats {
   const shotsH = shotsFor(lamHome, hg, rng)
   const shotsA = shotsFor(lamAway, ag, rng)
   const onTargetH = Math.min(shotsH, hg + poisson(shotsH * 0.2, rng))
@@ -193,7 +199,7 @@ export function simulateMatch(home: SimTeam, away: SimTeam, round: number, rng: 
   const foulsH = Math.max(4, Math.round(12 + normal(rng) * 3))
   const foulsA = Math.max(4, Math.round(12 + normal(rng) * 3))
 
-  const stats: MatchStats = {
+  return {
     poss: clamp(Math.round(52 + (home.strength - away.strength) * 1.1 + normal(rng) * 4), 28, 72),
     shots: [shotsH, shotsA],
     onTarget: [onTargetH, onTargetA],
@@ -202,7 +208,13 @@ export function simulateMatch(home: SimTeam, away: SimTeam, round: number, rng: 
     yellow: [poisson(foulsH * 0.17, rng), poisson(foulsA * 0.17, rng)],
     red: [rng() < 0.02 ? 1 : 0, rng() < 0.02 ? 1 : 0],
   }
+}
 
+export function simulateMatch(home: SimTeam, away: SimTeam, round: number, rng: Rng): MatchResult {
+  const [lamHome, lamAway] = matchLambdas(home, away)
+  const hg = poisson(lamHome, rng)
+  const ag = poisson(lamAway, rng)
+  const stats = matchStats(home, away, lamHome, lamAway, hg, ag, rng)
   const goals = [...goalEvents(home, hg, rng), ...goalEvents(away, ag, rng)].sort((a, b) => a.minute - b.minute)
   return { round, home: home.id, away: away.id, hg, ag, stats, goals }
 }
@@ -235,7 +247,9 @@ function nextForm(form: number, goalDiff: number): number {
 }
 
 // Simula las jornadas pendientes hasta la jornada indicada, sin modificar el estado recibido
-export function simulateDivision(div: DivisionState, toRound: number, rng: Rng): DivisionState {
+// held: partidos de este tramo que ya se jugaron aparte (los partidos grandes de tu club). Entran en su jornada
+// en lugar de simularse, así cada partido cuenta una sola vez en la tabla.
+export function simulateDivision(div: DivisionState, toRound: number, rng: Rng, held: MatchResult[] = []): DivisionState {
   const teams = div.teams.map((t) => ({ ...t }))
   const byId = new Map(teams.map((t) => [t.id, t]))
   const results = [...div.results]
@@ -246,7 +260,7 @@ export function simulateDivision(div: DivisionState, toRound: number, rng: Rng):
       const home = byId.get(homeId)
       const away = byId.get(awayId)
       if (!home || !away) continue
-      const match = simulateMatch(home, away, r + 1, rng)
+      const match = held.find((h) => h.round === r + 1 && h.home === homeId && h.away === awayId) ?? simulateMatch(home, away, r + 1, rng)
       results.push(match)
       home.form = nextForm(home.form, match.hg - match.ag)
       away.form = nextForm(away.form, match.ag - match.hg)
@@ -314,7 +328,8 @@ function makeTeam(id: number, def: ClubDef, level: number, rng: Rng, tier: Tier 
     city: def.city,
     colors: def.colors,
     tier,
-    budget: Math.round((profile.budget * (0.8 + rng() * 0.4)) / 10_000) * 10_000,
+    // los gigantes arrancan con la cifra exacta; el resto varía un ±20 % (el sorteo se hace siempre para no cambiar el azar)
+    budget: Math.round((profile.budget * (tier === 'elite' ? (rng(), 1) : 0.8 + rng() * 0.4)) / 10_000) * 10_000,
     prestige: profile.prestige,
     academyLevel: profile.academy,
     stadiumLevel: profile.stadium,
@@ -348,7 +363,9 @@ export function createLeague(seed: number, leagueId?: LeagueId): LeagueState {
   // Los N primeros de 1.ª (los mejores) son élite; si el diseño del club decía élite pero queda fuera del corte, pasa a grande
   const tierOf = (def: ClubDef, i: number): Tier => (i < START.eliteClubsPerLeague ? 'elite' : def.tier === 'elite' ? 'grande' : def.tier)
 
-  const first = DIV1_CLUBS.map((def, i) => makeTeam(i + 1, def, startLevel(def, DIV1_CLUBS, START.div1), rng, tierOf(def, i)))
+  const boost = (def: ClubDef, i: number) => (tierOf(def, i) === 'elite' ? (START.starBoost[def.name] ?? START.eliteBoost) : 0)
+
+  const first = DIV1_CLUBS.map((def, i) => makeTeam(i + 1, def, startLevel(def, DIV1_CLUBS, START.div1) + boost(def, i), rng, tierOf(def, i)))
 
   let nextId = DIV1_CLUBS.length + 1
   const second: SimTeam[] = []
@@ -442,13 +459,13 @@ export function getUserSquad(league: LeagueState): SimPlayer[] {
   return team ? team.squad : []
 }
 
-export function simulateLeague(league: LeagueState, toRound: number, seed: number): LeagueState {
+export function simulateLeague(league: LeagueState, toRound: number, seed: number, held: MatchResult[] = []): LeagueState {
   const rng = createRng(seed)
   return {
     ...league,
     divisions: {
-      1: simulateDivision(league.divisions[1], toRound, rng),
-      2: simulateDivision(league.divisions[2], toRound, rng),
+      1: simulateDivision(league.divisions[1], toRound, rng, held),
+      2: simulateDivision(league.divisions[2], toRound, rng, held),
     },
   }
 }

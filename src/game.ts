@@ -32,6 +32,8 @@ import { PRESTIGE_MAX, PRESTIGE_MIN, START_PRESTIGE, cupPrestigeChange, prestige
 import { balonPrestige, computeBalonDeOro } from './balonDeOro'
 import type { BalonRecord } from './balonDeOro'
 import { playDomesticSeason, userCopaRecord, userSupercopaRecord } from './domestic'
+import { GRANDE_EVENT, anadirPartidoCopa, heldResults, jugarAutomatico, pendienteLiga, planLiga, resolverCopas } from './grandes'
+import type { GrandesState, RivalRecord } from './grandes'
 import type { CupRecord, DomesticSeason } from './domestic'
 import { DEFAULT_LEAGUE, isLeagueId } from './leagues'
 import type { LeagueId } from './leagues'
@@ -161,6 +163,8 @@ export interface GameState {
   tournament: TournamentSeason | null // torneo europeo ya simulado por el motor (se calcula al abrir la parada 'torneo')
   champions: ClState | null // Lifetime Champions League: fase de liga (parada de inicio) y eliminatorias (parada final)
   domestic: DomesticSeason | null // Copa del Rey y Supercopa de esta temporada (se simulan al llegar al cierre)
+  grandes?: GrandesState | null // partidos grandes de esta temporada (liga, Copa y Supercopa). Si falta (partidas antiguas), no hay ninguno
+  rivales?: Record<string, RivalRecord> // historial de tu club contra cada rival de los partidos grandes
   offers: MarketOffer[] // ofertas de otros clubes por tus jugadores (solo con el mercado abierto)
   league: LeagueState // las dos divisiones con sus partidos
   legends: Record<string, Legend> // jugadores que pasaron por tu club y sus números (Paso 10)
@@ -357,10 +361,47 @@ function seasonWins(game: GameState, done: DomesticSeason | null, nextEurope: Eu
 }
 
 // Pasa a la siguiente parada base y simula los partidos del tramo
-function nextBase(game: GameState): GameState {
+// Avanza el tramo de liga con partidos grandes: se detiene justo antes de cada uno (para jugarlo con previa y plan)
+// y, al terminar la liga, antes de cada eliminatoria de copa en la que juega tu club. Cada partido de liga entra en la
+// tabla una sola vez: el motor lo coloca en su jornada en lugar de simularlo.
+function nextBaseGrandes(game: GameState, idx: number, next: (typeof BASE_STOPS)[number]): GameState {
+  const planned = planLiga(game, next)
+  const due = pendienteLiga(planned, next.round)
+  // El primer tramo usa la semilla de siempre; los que se reanudan tras un partido, una propia
+  const seed =
+    game.round === BASE_STOPS[idx].round
+      ? mixSeed(game.seed, game.season, next.round)
+      : mixSeed(game.seed, game.season, next.round, game.round)
+  const base = setUserTactic(planned.league, planned.tactic)
+  if (due) {
+    const round = (due.round as number) - 1
+    const league = simulateLeague(base, round, seed, heldResults(planned))
+    return { ...planned, league, round, eventId: GRANDE_EVENT, pending: [] }
+  }
+  let league = simulateLeague(base, next.round, seed, heldResults(planned))
+  let news = planned.news
+  if (next.id === 'invierno') {
+    league = aiWinterWindow(league, mixSeed(game.seed, game.season, 555))
+    news = league.moves ?? []
+  }
+  let domestic = planned.domestic
+  let state: GameState = { ...planned, league, news }
+  if (next.id === 'cierre') {
+    const cups = resolverCopas(state, league, mixSeed(game.seed, game.season, 4242))
+    if (cups.pending) {
+      state = anadirPartidoCopa({ ...state, round: next.round }, cups.pending)
+      return { ...state, round: next.round, eventId: GRANDE_EVENT, pending: [] }
+    }
+    domestic = cups.domestic
+  }
+  return { ...state, domestic, baseStop: next.id, round: next.round, eventId: null, pending: [] }
+}
+
+function nextBase(game: GameState, grandes = false): GameState {
   const idx = BASE_STOPS.findIndex((s) => s.id === game.baseStop)
   const next = BASE_STOPS[idx + 1]
 
+  if (next && grandes) return nextBaseGrandes(game, idx, next)
   if (next) {
     let league = simulateLeague(
       setUserTactic(game.league, game.tactic),
@@ -438,6 +479,7 @@ function nextBase(game: GameState): GameState {
     round: BASE_STOPS[0].round,
     eventId: null,
     pending: [],
+    grandes: null,
     league,
     legends: closed.legends,
     news: league.moves ?? [],
@@ -458,12 +500,17 @@ function nextBase(game: GameState): GameState {
 function eventApplies(eventId: string, game: GameState): boolean {
   if (eventId === 'torneo') return game.europe !== null && game.europe.season === game.season
   if (eventId === 'champions-liga') return userInChampions(game) // solo si tu club juega la Champions
+  if (eventId === GRANDE_EVENT) return false // lo abre el motor al llegar a un partido grande, no el sorteo
   return true
 }
 
 // Avanza a la siguiente parada (evento o base) y genera sus avisos
-export function advance(game: GameState, rng: () => number = Math.random): GameState {
+// opts.grandes: con true (lo usa la pantalla del juego) el avance se detiene en los partidos grandes de tu club. Sin ella
+// el avance es el de siempre, de un tirón. Si se llega aquí con un partido grande sin jugar, se juega con el plan equilibrado.
+export function advance(game: GameState, rng: () => number = Math.random, opts: { grandes?: boolean } = {}): GameState {
   if (game.finished) return game
+  if (game.eventId === GRANDE_EVENT) game = jugarAutomatico(game)
+  const grandes = opts.grandes === true || game.eventId === GRANDE_EVENT
 
   let next: GameState
   if (game.eventId !== null) {
@@ -471,7 +518,7 @@ export function advance(game: GameState, rng: () => number = Math.random): GameS
       const [first, ...rest] = game.pending
       next = { ...game, eventId: first, pending: rest }
     } else {
-      next = nextBase({ ...game, eventId: null })
+      next = nextBase({ ...game, eventId: null }, grandes)
     }
   } else {
     const triggered = EVENT_STOPS.filter(
@@ -481,7 +528,7 @@ export function advance(game: GameState, rng: () => number = Math.random): GameS
       const [first, ...rest] = triggered
       next = { ...game, eventId: first, pending: rest }
     } else {
-      next = nextBase(game)
+      next = nextBase(game, grandes)
     }
   }
 

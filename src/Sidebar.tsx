@@ -31,6 +31,7 @@ export default function Sidebar({ current, onSelect, onReset, onMenu }: Props) {
             <button
               key={m.id}
               type="button"
+              data-tour={'menu-' + m.id}
               className={'nav-item' + (m.id === group.id ? ' active' : '')}
               onClick={() => onSelect(last.current[m.id] ?? m.children[0])}
             >
@@ -58,6 +59,7 @@ export default function Sidebar({ current, onSelect, onReset, onMenu }: Props) {
               <button
                 key={id}
                 type="button"
+                data-tour={'sub-' + id}
                 className={'sub-item' + (id === current ? ' active' : '')}
                 onClick={() => onSelect(id)}
               >

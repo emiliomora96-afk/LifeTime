@@ -25,7 +25,7 @@ export default function TopBar({ club, game, onBudget, onMenu }: Props) {
         />
         <span className="topbar-name">{club.name}</span>
         {onMenu && (
-          <button type="button" className="topbar-menu" aria-label="Más secciones" onClick={onMenu}>
+          <button type="button" className="topbar-menu" data-tour="mas" aria-label="Más secciones" onClick={onMenu}>
             ☰
           </button>
         )}

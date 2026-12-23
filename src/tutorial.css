@@ -1,0 +1,32 @@
+.presentacion {
+  min-height: 100dvh; display: flex; flex-wrap: wrap; align-content: center; justify-content: center;
+  align-items: center; gap: 24px; padding: 20px;
+}
+.presentacion img { width: min(320px, 70vw, 36vh); aspect-ratio: 3 / 4; object-fit: cover; background: radial-gradient(closest-side, rgba(59, 130, 246, 0.35), transparent); }
+.presentacion-texto { max-width: 380px; text-align: center; }
+.presentacion-texto p { line-height: 1.5; }
+
+/* Solo las sombras y el cuadro reciben toques: el hueco deja pulsar el botón real */
+.tutorial { position: fixed; inset: 0; z-index: 90; pointer-events: none; }
+.sombra { position: fixed; background: rgba(0, 0, 0, 0.74); pointer-events: auto; }
+.sombra.clara { background: transparent; }
+.foco {
+  position: fixed; border: 3px solid #facc15; border-radius: 12px; box-shadow: 0 0 18px #facc15;
+  animation: latido 1.2s ease-in-out infinite;
+}
+@keyframes latido { 50% { box-shadow: 0 0 4px #facc15; } }
+@media (prefers-reduced-motion: reduce) { .foco { animation: none; } }
+.tutorial-caja {
+  position: fixed; left: 0; right: 0; margin: 0 auto; bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  width: min(560px, calc(100% - 16px)); display: grid; grid-template-columns: 92px 1fr; gap: 8px 10px; padding: 10px;
+  background: var(--panel); border: 1px solid var(--accent); border-radius: 14px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+}
+.tutorial-caja.arriba { bottom: auto; top: calc(8px + env(safe-area-inset-top, 0px)); }
+.tutorial-caja img { width: 92px; height: 123px; object-fit: cover; align-self: end; }
+.tutorial-caja small { display: block; color: var(--muted); }
+.tutorial-caja p { margin: 6px 0 0; font-size: 0.9rem; line-height: 1.4; }
+.tutorial-caja .consejo { color: #facc15; }
+.tutorial-botones { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
+.tutorial-botones > :first-child:not(:last-child) { margin-right: auto; }
+body.con-tutorial .content { padding-bottom: 360px; }

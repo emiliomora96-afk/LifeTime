@@ -111,6 +111,21 @@ function TieRow({ tie, map, club, label }: { tie: CupTie; map: Map<string, CupEn
   const away = map.get(tie.away)
   if (!home || !away) return null
   const won = tie.winner === 'user'
+  // Semifinal de ida y vuelta (partido grande): la ida no decide nada; la vuelta lleva el global
+  if (tie.leg) {
+    const legLabel = `${label} (${tie.leg === 1 ? 'ida' : 'vuelta'})`
+    return (
+      <li className="dc-tie">
+        <span className="dc-round">{legLabel}</span>
+        <span className="dc-match">
+          <span className={home.user ? 'dc-me' : ''}>{entrantName(home, club.name)}</span> {score(tie)}{' '}
+          <span className={away.user ? 'dc-me' : ''}>{entrantName(away, club.name)}</span>
+          {tie.agg ? <small> · Global {tie.agg[0]}-{tie.agg[1]}</small> : null}
+        </span>
+        {tie.leg === 2 ? <span className={'dc-result ' + (won ? 'win' : 'loss')}>{won ? 'Pasas' : 'Eliminado'}</span> : <span className="dc-result" />}
+      </li>
+    )
+  }
   return (
     <li className="dc-tie">
       <span className="dc-round">{label}</span>
@@ -170,7 +185,7 @@ export function DomesticSummaryCard({ club, domestic, division, hideTitles = fal
       )}
       <ul className="dc-ties">
         {shownTies(domestic.copa).map((t) => (
-          <TieRow key={t.round} tie={t} map={copaMap} club={club} label={roundLabel(t.round)} />
+          <TieRow key={`${t.round}-${t.leg ?? 0}`} tie={t} map={copaMap} club={club} label={roundLabel(t.round)} />
         ))}
       </ul>
 
@@ -198,7 +213,7 @@ export function DomesticSummaryCard({ club, domestic, division, hideTitles = fal
       {superRec && (
         <ul className="dc-ties">
           {shownTies(domestic.supercopa).map((t) => (
-            <TieRow key={t.round} tie={t} map={superMap} club={club} label={t.round === 'final' ? 'Final' : 'Semifinal'} />
+            <TieRow key={`${t.round}-${t.leg ?? 0}`} tie={t} map={superMap} club={club} label={t.round === 'final' ? 'Final' : 'Semifinal'} />
           ))}
         </ul>
       )}

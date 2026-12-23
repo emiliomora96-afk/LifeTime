@@ -1,6 +1,7 @@
 import {
   ANCHORS,
-  ASSET_BASE,
+  portraitUrl,
+  LAYER_COUNTS,
   BEARD_ADJUST,
   CANVAS,
   DRAW_ORDER,
@@ -33,8 +34,15 @@ function loadImage(url: string): Promise<HTMLImageElement> {
   if (!p) {
     p = new Promise((resolve, reject) => {
       const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = () => reject(new Error(`No se pudo cargar ${url}`));
+      img.onload = () => {
+        // Se decodifica antes de usarla, así el primer dibujo no se queda esperando
+        const done = typeof img.decode === 'function' ? img.decode().catch(() => undefined) : Promise.resolve();
+        done.then(() => resolve(img));
+      };
+      img.onerror = () => {
+        imageCache.delete(url); // si falló, el próximo intento vuelve a pedirla (antes quedaba el fallo guardado para siempre)
+        reject(new Error(`No se pudo cargar ${url}`));
+      };
       img.src = url;
     });
     imageCache.set(url, p);
@@ -45,8 +53,8 @@ function loadImage(url: string): Promise<HTMLImageElement> {
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
 function urlFor(layer: 'base' | PieceLayer, index: number): string {
-  if (layer === 'base') return `${ASSET_BASE}/base/tono${index + 1}.png`;
-  return `${ASSET_BASE}/${layer}/${layer}_${pad2(index + 1)}.png`;
+  if (layer === 'base') return portraitUrl(`base/tono${index + 1}.png`);
+  return portraitUrl(`${layer}/${layer}_${pad2(index + 1)}.png`);
 }
 
 function newCanvas(): HTMLCanvasElement {
@@ -60,23 +68,56 @@ function newCanvas(): HTMLCanvasElement {
 // Tiñe el dibujo (castaño oscuro) al color pedido conservando líneas y brillos,
 // y después lo mezcla hacia gris según las canas. Sirve para pelo y barba.
 
-const tintCache = new Map<string, HTMLCanvasElement>();
+// OJO: los lienzos intermedios de 1024x1024 (4 MB cada uno) NO se guardan: había uno por jugador (pelo/barba con
+// canas distintas) y agotaban la memoria de canvas del navegador; los retratos nuevos salían vacíos hasta recargar.
+// Solo se guarda el retrato final, pequeño (ver portraitCache más abajo).
+function release(c: HTMLCanvasElement): void {
+  // En diferido: así ningún drawImage pendiente del mismo ciclo se queda leyendo un lienzo ya vaciado
+  setTimeout(() => {
+    c.width = 0;
+    c.height = 0;
+  }, 0);
+}
 const meanLumCache = new Map<string, number>();
+
+
+// Contexto 2D "de trabajo": willReadFrequently => el lienzo vive en memoria normal (CPU) y no gasta memoria de la
+// tarjeta gráfica, que es la que se agotaba y dejaba los lienzos grandes en blanco.
+function ctx2d(c: HTMLCanvasElement): CanvasRenderingContext2D {
+  return c.getContext('2d', { willReadFrequently: true })!;
+}
+
+// Lienzos de trabajo de 1024x1024 que se REUTILIZAN (siempre los mismos 4), en vez de crear y tirar varios por jugador.
+// Es seguro porque cada retrato se compone de forma síncrona, sin ningún await entre usar uno y terminar con él.
+const POOL: HTMLCanvasElement[] = [];
+function scratch(i: number): HTMLCanvasElement {
+  let c = POOL[i];
+  if (!c || c.width !== CANVAS) {
+    c = newCanvas();
+    POOL[i] = c;
+  } else {
+    const x = ctx2d(c);
+    x.globalCompositeOperation = 'source-over';
+    x.globalAlpha = 1;
+    x.clearRect(0, 0, CANVAS, CANVAS);
+  }
+  return c;
+}
 
 function recolor(
   img: HTMLImageElement,
   url: string,
   colorIndex: number,
   gray: number,
+  c: HTMLCanvasElement, // lienzo de trabajo donde se deja el resultado
 ): HTMLCanvasElement {
-  const key = `${url}|${colorIndex}|${gray.toFixed(2)}`;
-  const hit = tintCache.get(key);
-  if (hit) return hit;
-
-  const c = document.createElement('canvas');
-  c.width = img.naturalWidth;
-  c.height = img.naturalHeight;
-  const ctx = c.getContext('2d')!;
+  if (c.width !== img.naturalWidth || c.height !== img.naturalHeight) {
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+  }
+  const ctx = ctx2d(c);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.clearRect(0, 0, c.width, c.height);
   ctx.drawImage(img, 0, 0);
   const data = ctx.getImageData(0, 0, c.width, c.height);
   const d = data.data;
@@ -114,13 +155,11 @@ function recolor(
     d[i + 2] = b;
   }
   ctx.putImageData(data, 0, 0);
-  tintCache.set(key, c);
   return c;
 }
 
 // ---------- Pelo ajustado (posición + patillas) ----------
 
-const hairCache = new Map<string, HTMLCanvasElement>();
 
 /**
  * Devuelve el pelo ya teñido, colocado (HAIR_ADJUST) y con las patillas
@@ -132,35 +171,25 @@ function fittedHair(
   colorIndex: number,
   gray: number,
   baseImg: HTMLImageElement,
-  baseUrl: string,
 ): HTMLCanvasElement {
-  const key = `${hairUrl}|${colorIndex}|${gray.toFixed(2)}|${baseUrl}`;
-  const hit = hairCache.get(key);
-  if (hit) return hit;
-
   const H = HAIR_ADJUST;
   const S = SIDEBURNS;
-  const src = recolor(hairImg, hairUrl, colorIndex, gray);
+  const src = recolor(hairImg, hairUrl, colorIndex, gray, scratch(0));
 
   // 1) Pelo completo, movido/escalado según HAIR_ADJUST.
-  const placed = newCanvas();
-  placed
-    .getContext('2d')!
-    .drawImage(
-      src,
-      H.pivotX - H.pivotX * H.scale + H.dx,
-      H.pivotY - H.pivotY * H.scale + H.dy,
-      CANVAS * H.scale,
-      CANVAS * H.scale,
-    );
+  const placed = scratch(1);
+  ctx2d(placed).drawImage(
+    src,
+    H.pivotX - H.pivotX * H.scale + H.dx,
+    H.pivotY - H.pivotY * H.scale + H.dy,
+    CANVAS * H.scale,
+    CANVAS * H.scale,
+  );
 
-  if (!S.enabled) {
-    hairCache.set(key, placed);
-    return placed;
-  }
+  if (!S.enabled) return placed;
 
-  const out = newCanvas();
-  const o = out.getContext('2d')!;
+  const out = scratch(2);
+  const o = ctx2d(out);
   const half = CANVAS / 2;
   const lowH = CANVAS - S.fromY;
 
@@ -168,16 +197,16 @@ function fittedHair(
   o.drawImage(placed, 0, 0, CANVAS, S.fromY, 0, 0, CANVAS, S.fromY);
 
   // 3) Parte baja (patillas): cada lado se aparta hacia afuera...
-  const low = newCanvas();
-  const l = low.getContext('2d')!;
+  const low = scratch(3);
+  const l = ctx2d(low);
   l.drawImage(placed, 0, S.fromY, half, lowH, -S.shift, S.fromY, half, lowH);
   l.drawImage(placed, half, S.fromY, half, lowH, half + S.shift, S.fromY, half, lowH);
   // ...y se borra lo que caiga sobre la cara/cuello (la silueta de la base).
   l.globalCompositeOperation = 'destination-out';
   l.drawImage(baseImg, 0, S.fromY, CANVAS, lowH, 0, S.fromY, CANVAS, lowH);
+  l.globalCompositeOperation = 'source-over';
   o.drawImage(low, 0, S.fromY, CANVAS, lowH, 0, S.fromY, CANVAS, lowH);
 
-  hairCache.set(key, out);
   return out;
 }
 
@@ -199,7 +228,7 @@ const KIT = {
 };
 const kitCache = new Map<string, HTMLCanvasElement>();
 
-function kitBase(img: HTMLImageElement, url: string, kit: PortraitKit): HTMLCanvasElement {
+function kitBase(img: HTMLImageElement, url: string, kit: PortraitKit): CanvasImageSource {
   const stripes = kit.estilo === 'rayas';
   const key = `${url}|${kit.estilo}|${kit.color1}|${stripes ? kit.color2 : ''}`;
   const hit = kitCache.get(key);
@@ -208,7 +237,7 @@ function kitBase(img: HTMLImageElement, url: string, kit: PortraitKit): HTMLCanv
   const c = document.createElement('canvas');
   c.width = img.naturalWidth;
   c.height = img.naturalHeight;
-  const ctx = c.getContext('2d')!;
+  const ctx = ctx2d(c);
   ctx.drawImage(img, 0, 0);
   const data = ctx.getImageData(0, 0, c.width, c.height);
   const d = data.data;
@@ -273,6 +302,17 @@ function kitBase(img: HTMLImageElement, url: string, kit: PortraitKit): HTMLCanv
     }
   }
   ctx.putImageData(data, 0, 0);
+  // Si el lienzo salió vacío (el navegador no pudo darle memoria), NO se guarda: se usa la base sin teñir
+  if (ctx.getImageData(Math.floor(c.width / 2), Math.floor(c.height * 0.9), 1, 1).data[3] === 0) {
+    release(c);
+    return img;
+  }
+  // Máximo 6 camisetas guardadas (5 tonos de piel + 1 de margen); la más antigua se libera
+  while (kitCache.size >= 6) {
+    const oldest = kitCache.keys().next().value as string;
+    release(kitCache.get(oldest)!);
+    kitCache.delete(oldest);
+  }
   kitCache.set(key, c);
   return c;
 }
@@ -375,12 +415,12 @@ function indexFor(spec: PortraitSpec, layer: 'base' | PieceLayer): number | null
  * Dibuja el retrato en un canvas ya creado.
  * @param size  lado del cuadrado en píxeles reales del canvas
  */
-export async function drawPortrait(
+async function renderLayers(
   ctx: CanvasRenderingContext2D,
   spec: PortraitSpec,
-  size: number = CANVAS,
+  size: number,
   kit?: PortraitKit,
-): Promise<void> {
+): Promise<boolean> {
   const k = size / CANVAS;
 
   // Cargamos todo en paralelo; si una capa opcional falta, se omite sin romper.
@@ -391,13 +431,16 @@ export async function drawPortrait(
     try {
       return { layer, index, url, img: await loadImage(url) };
     } catch (e) {
-      if (layer === 'base') throw e; // la base es obligatoria
       console.warn(e);
       return null;
     }
   });
   const loaded = await Promise.all(jobs);
   const base = loaded.find((it) => it && it.layer === 'base');
+  if (!base) {
+    // Sin la base no hay retrato (no se guarda en caché: se reintentará)
+    return false;
+  }
   const crest = kit?.escudo ? await loadCrest(kit.escudo) : null;
 
   ctx.clearRect(0, 0, size, size);
@@ -417,21 +460,14 @@ export async function drawPortrait(
       const extraY = layer === 'boca' && spec.beard !== null ? BEARD_ADJUST.mouthDy : 0;
       ctx.drawImage(img, a.cx * k - w / 2, (a.cy + extraY) * k - h / 2, w, h);
     } else if (layer === 'pelo') {
-      const fitted = base
-        ? fittedHair(img, url, spec.hairColor, spec.hairGray, base.img, base.url)
-        : recolor(img, url, spec.hairColor, spec.hairGray);
+      const fitted = fittedHair(img, url, spec.hairColor, spec.hairGray, base.img);
       ctx.drawImage(fitted, 0, 0, size, size);
     } else if (layer === 'barba') {
       // Barba comprimida en vertical con la barbilla fija (bigote lejos de la nariz).
       const B = BEARD_ADJUST;
       const top = (B.anchorY - B.anchorY * B.scaleY + B.dy) * k;
-      ctx.drawImage(
-        recolor(img, url, spec.hairColor, spec.hairGray),
-        0,
-        top,
-        size,
-        size * B.scaleY,
-      );
+      const tinted = recolor(img, url, spec.hairColor, spec.hairGray, scratch(0));
+      ctx.drawImage(tinted, 0, 0, tinted.width, tinted.height, 0, top, size, size * B.scaleY);
     } else if (layer === 'arrugas') {
       ctx.globalAlpha = spec.wrinkleAlpha;
       ctx.drawImage(img, 0, 0, size, size);
@@ -449,6 +485,128 @@ export async function drawPortrait(
       }
     }
   }
+  return true;
+}
+
+// ---------- Caché del retrato FINAL (pequeño) ----------
+// Al volver a una pestaña (Plantilla, Mercado...) el retrato se pinta al instante desde aquí, sin volver a
+// cargar ni recomponer capas. Tiene tope de memoria: lo más antiguo se libera.
+
+const portraitCache = new Map<string, HTMLCanvasElement>();
+let portraitBytes = 0;
+const PORTRAIT_MAX_BYTES = 48 * 1024 * 1024;
+const pendingPortraits = new Map<string, Promise<HTMLCanvasElement | null>>();
+
+function portraitKey(spec: PortraitSpec, size: number, kit?: PortraitKit): string {
+  return `${size}|${JSON.stringify(spec)}|${kit ? JSON.stringify(kit) : ''}`;
+}
+
+function cacheGet(key: string): HTMLCanvasElement | null {
+  const c = portraitCache.get(key);
+  if (!c) return null;
+  portraitCache.delete(key);
+  if (c.width === 0) {
+    return null; // ya liberado: se descarta
+  }
+  portraitCache.set(key, c); // lo usado recientemente pasa al final
+  return c;
+}
+
+function cachePut(key: string, c: HTMLCanvasElement): void {
+  portraitCache.set(key, c);
+  portraitBytes += c.width * c.height * 4;
+  while (portraitBytes > PORTRAIT_MAX_BYTES && portraitCache.size > 1) {
+    const oldestKey = portraitCache.keys().next().value as string;
+    const old = portraitCache.get(oldestKey)!;
+    portraitBytes -= old.width * old.height * 4;
+    portraitCache.delete(oldestKey);
+    release(old);
+  }
+}
+
+// Comprobación barata: ¿el lienzo salió realmente pintado? (cuerpo y cara siempre son opacos en la base)
+function hasPixels(ctx: CanvasRenderingContext2D, size: number): boolean {
+  try {
+    for (const fy of [0.9, 0.6, 0.4]) {
+      if (ctx.getImageData(Math.floor(size / 2), Math.floor(size * fy), 1, 1).data[3] > 0) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/** Pinta el retrato desde la caché al instante (síncrono). Devuelve false si todavía no está. */
+export function drawPortraitCached(
+  ctx: CanvasRenderingContext2D,
+  spec: PortraitSpec,
+  size: number,
+  kit?: PortraitKit,
+): boolean {
+  const c = cacheGet(portraitKey(spec, size, kit));
+  if (!c) return false;
+  ctx.clearRect(0, 0, size, size);
+  ctx.drawImage(c, 0, 0, size, size);
+  return true;
+}
+
+/**
+ * Dibuja el retrato en un canvas ya creado.
+ * @param size  lado del cuadrado en píxeles reales del canvas
+ * @param alive  si devuelve false, no se pinta nada (el componente ya se desmontó o cambió de tamaño)
+ * @returns true si se pintó el retrato; false si hubo que dibujar la silueta (conviene reintentar)
+ */
+export async function drawPortrait(
+  ctx: CanvasRenderingContext2D,
+  spec: PortraitSpec,
+  size: number = CANVAS,
+  kit?: PortraitKit,
+  alive: () => boolean = () => true,
+): Promise<boolean> {
+  const key = portraitKey(spec, size, kit);
+  let p = pendingPortraits.get(key);
+  if (!p) {
+    p = (async () => {
+      const off = document.createElement('canvas');
+      off.width = size;
+      off.height = size;
+      const octx = ctx2d(off);
+      let ok = await renderLayers(octx, spec, size, kit);
+      if (ok && !hasPixels(octx, size)) {
+        // Salió en blanco: se vacían las camisetas guardadas y se compone otra vez
+        for (const v of kitCache.values()) release(v);
+        kitCache.clear();
+        octx.clearRect(0, 0, size, size);
+        ok = (await renderLayers(octx, spec, size, kit)) && hasPixels(octx, size);
+      }
+      if (!ok) {
+        console.warn('[retratos] no se pudo componer el retrato, se reintentará');
+        release(off);
+        return null;
+      }
+      cachePut(key, off);
+      return off;
+    })().finally(() => pendingPortraits.delete(key));
+    pendingPortraits.set(key, p);
+  }
+  const off = await p.catch((e) => {
+    console.warn('[retratos] error al componer el retrato', e);
+    return null;
+  });
+  if (!alive()) return true;
+  if (!off || off.width === 0) {
+    // Último recurso: se compone directamente sobre el lienzo visible (como hacía antes)
+    try {
+      if (await renderLayers(ctx, spec, size, kit)) return true;
+    } catch (e) {
+      console.warn('[retratos] error al dibujar directo', e);
+    }
+    if (alive()) drawFallback(ctx, size);
+    return false;
+  }
+  ctx.clearRect(0, 0, size, size);
+  ctx.drawImage(off, 0, 0, size, size);
+  return true;
 }
 
 /** Precarga todas las capas de un retrato (útil antes de mostrar una lista larga). */
@@ -460,3 +618,25 @@ export async function preloadPortrait(spec: PortraitSpec): Promise<void> {
     }),
   );
 }
+
+/** Silueta de emergencia (si no cargó la imagen base). */
+function drawFallback(ctx: CanvasRenderingContext2D, size: number): void {
+  ctx.clearRect(0, 0, size, size);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.beginPath();
+  ctx.arc(size / 2, size * 0.38, size * 0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(size / 2, size * 0.88, size * 0.34, size * 0.3, 0, Math.PI, 0);
+  ctx.fill();
+}
+
+/** Precarga todas las imágenes (se hace una vez, al abrir la app) para que las caras salgan al instante. */
+export function warmPortraitAssets(): void {
+  const layers: Array<'base' | PieceLayer> = ['base', 'ojos', 'nariz', 'boca', 'pelo', 'barba', 'arrugas'];
+  for (const layer of layers) {
+    const n = LAYER_COUNTS[layer];
+    for (let i = 0; i < n; i++) void loadImage(urlFor(layer, i)).catch(() => undefined);
+  }
+}
+if (typeof window !== 'undefined') setTimeout(warmPortraitAssets, 0);

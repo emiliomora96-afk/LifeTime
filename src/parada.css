@@ -1,0 +1,35 @@
+.parada { display: flex; flex-direction: column; gap: 8px; }
+.parada-tabs { display: flex; gap: 6px; }
+.parada-tabs button {
+  flex: 1; padding: 8px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel); color: var(--muted);
+}
+.parada-tabs button.activa { border-color: var(--accent); color: var(--text); }
+.parada-panel { flex: 1; min-height: 0; overflow-y: auto; }
+.parada-panel > * { margin-top: 0; }
+.parada-panel :is(td, th) { padding-top: 4px; padding-bottom: 4px; }
+.aviso-barra {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 10px; text-align: left; flex: none;
+  border: 1px solid var(--accent); border-radius: 12px; background: var(--panel); color: var(--text);
+}
+.aviso-barra img { width: 42px; height: 52px; object-fit: cover; object-position: top; }
+.aviso-barra strong { display: block; }
+.aviso-capa {
+  position: fixed; inset: 0; z-index: 85; display: flex; align-items: flex-end; justify-content: center;
+  background: rgba(0, 0, 0, 0.75); padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+}
+.aviso-caja {
+  width: min(560px, 100%); max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
+  background: var(--panel); border: 1px solid var(--accent); border-radius: 16px; padding: 12px;
+}
+.aviso-caja > * { flex-shrink: 0; }
+.aviso-voz { display: grid; grid-template-columns: 96px 1fr; gap: 10px; align-items: end; }
+.aviso-voz img { width: 96px; height: 128px; object-fit: cover; }
+.aviso-voz p { margin: 4px 0 0; line-height: 1.4; font-size: 0.9rem; }
+.aviso-caja .aviso-foto { width: 150px; height: 150px; align-self: center; }
+.aviso-puja { display: flex; justify-content: space-between; font-size: 0.85rem; }
+.aviso-consejo { margin: 0; color: #facc15; }
+.option.recomendada { border-color: #facc15; }
+.aviso-resultado {
+  position: fixed; left: 12px; right: 12px; top: calc(12px + env(safe-area-inset-top, 0px)); z-index: 95; margin: 0 auto; max-width: 520px;
+  background: var(--panel); border: 1px solid var(--accent); border-radius: 12px; padding: 10px 14px; pointer-events: none;
+}

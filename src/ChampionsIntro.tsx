@@ -3,8 +3,19 @@ import './champions.css'
 import { INTRO_H, INTRO_MS, INTRO_W, drawIntro } from './clDraw'
 import trophySrc from './assets/trophies/champions.png'
 
+// La copa se carga y decodifica UNA vez, al abrir la app (este módulo entra con la pantalla de parada),
+// así cuando sale la intro ya está lista y no hay que esperar a la red ni al decodificado.
+const TROPHY = new Image()
+TROPHY.src = trophySrc
+const trophyReady: Promise<void> =
+  typeof TROPHY.decode === 'function' ? TROPHY.decode().catch(() => undefined) : Promise.resolve()
+
+// Los primeros instantes de la animación son casi todo oscuridad (copa en silueta negra): se saltan
+// para que la copa se vea enseguida. La intro dura así ~3,9 s en lugar de 5.
+const SKIP_MS = 1100
+
 /* Animación de inicio de la Lifetime Champions League (5 s):
-   0-1,5 s focos que se encienden y el trofeo en silueta · 1,5-4 s zoom lento con destellos · 4-5 s aparece el nombre.
+   focos que se encienden y el trofeo en silueta · zoom lento con destellos · aparece el nombre.
    Solo dibuja; al terminar llama a onDone. */
 interface Props {
   title: string
@@ -33,13 +44,12 @@ export default function ChampionsIntro({ title, onDone }: Props) {
     let cancelled = false
     let finished = false
     let t0 = -1
-    const img = new Image()
 
     const frame = (now: number) => {
       if (cancelled) return
       if (t0 < 0) t0 = now
-      const ms = now - t0
-      drawIntro(ctx, INTRO_W, INTRO_H, ms, title, img)
+      const ms = now - t0 + SKIP_MS
+      drawIntro(ctx, INTRO_W, INTRO_H, ms, title, TROPHY)
       if (ms >= INTRO_MS) {
         if (!finished) {
           finished = true
@@ -49,14 +59,14 @@ export default function ChampionsIntro({ title, onDone }: Props) {
       }
       raf = requestAnimationFrame(frame)
     }
-    // El reloj arranca cuando el trofeo ya está listo (casi siempre ya está en caché); si falla, se usa la copa dibujada
+    // Arranca ya si la copa está lista; si no, espera como máximo 600 ms (después se usa la copa dibujada)
     const start = () => {
-      if (!cancelled) raf = requestAnimationFrame(frame)
+      if (!cancelled && !raf) raf = requestAnimationFrame(frame)
     }
-    img.onload = start
-    img.onerror = start
-    img.src = trophySrc
-    if (img.complete) start()
+    if (TROPHY.complete && TROPHY.naturalWidth > 0) start()
+    else {
+      void Promise.race([trophyReady, new Promise<void>((r) => setTimeout(r, 600))]).then(start)
+    }
 
     return () => {
       cancelled = true

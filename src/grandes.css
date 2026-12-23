@@ -1,0 +1,46 @@
+/* ---------- Partidos grandes ---------- */
+.gr-cab h1 { margin-bottom: 2px; }
+.gr-cab .subtitle { margin-bottom: 0; }
+.gr-etiqueta {
+  display: inline-block; margin-bottom: 6px; padding: 2px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
+  letter-spacing: 0.06em; text-transform: uppercase; color: #fbbf24; border: 1px solid rgba(251, 191, 36, 0.5);
+  background: rgba(251, 191, 36, 0.08);
+}
+.gr-versus { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: start; }
+.gr-lado { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; min-width: 0; }
+.gr-nombre { font-size: 1rem; overflow-wrap: anywhere; }
+.gr-pos { color: var(--muted); font-size: 0.8rem; }
+.gr-figura { font-size: 0.82rem; }
+.gr-figura small { color: var(--muted); }
+.gr-vs { align-self: center; font-weight: 800; font-size: 1.3rem; color: var(--muted); }
+.gr-marcador { display: flex; flex-direction: column; align-items: center; font-size: 2.2rem; color: var(--text); line-height: 1; }
+.gr-marcador small { font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
+.gr-historial { margin: 0 0 12px; font-size: 0.85rem; color: var(--muted); }
+.gr-historial strong { color: var(--text); }
+.gr-voz { display: grid; grid-template-columns: 92px 1fr; gap: 12px; align-items: end; margin: 8px 0; }
+.gr-voz img { width: 92px; height: 122px; object-fit: cover; }
+.gr-burbujas { display: flex; flex-direction: column; gap: 6px; }
+.gr-burbujas p {
+  margin: 0; padding: 8px 12px; border-radius: 12px; font-size: 0.9rem; line-height: 1.4;
+  background: rgba(59, 130, 246, 0.1); border: 1px solid var(--border);
+}
+.gr-plan-botones { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.gr-plan-op {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 6px; min-height: 92px; text-align: center;
+  color: var(--text); background: transparent; border: 1px solid var(--border); border-radius: 12px; cursor: pointer;
+}
+.gr-plan-op .ico { font-size: 1.5rem; }
+.gr-plan-op small { color: var(--muted); font-size: 0.7rem; line-height: 1.25; }
+.gr-plan-op.on { border-color: var(--accent); background: rgba(59, 130, 246, 0.14); }
+.gr-nota { margin: 10px 0; font-size: 0.82rem; color: var(--muted); }
+.gr-goles { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 0.88rem; }
+.gr-goles .min { display: inline-block; min-width: 34px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.gr-goles li.rival { color: var(--muted); }
+.gr-sin-goles { margin: 8px 0; color: var(--muted); font-size: 0.85rem; }
+.gr-decide { font-weight: 500; color: var(--muted); font-size: 0.8rem; }
+@media (max-width: 520px) {
+  .gr-voz { grid-template-columns: 72px 1fr; }
+  .gr-voz img { width: 72px; height: 96px; }
+  .gr-plan-op small { display: none; }
+  .gr-plan-op { min-height: 72px; }
+}

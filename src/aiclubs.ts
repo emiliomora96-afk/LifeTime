@@ -17,7 +17,7 @@ import {
 import { ACADEMY_MAX_AGE, ageAcademy, generateIntake } from './academy'
 import type { SimPlayer } from './players'
 import { marketValue, newSigning, playerSalary, potentialRange } from './players'
-import { AI_ACADEMY, AI_MARKET, MARKET, SIGNING } from './lifetimeConfig'
+import { START, AI_ACADEMY, AI_MARKET, MARKET, SIGNING } from './lifetimeConfig'
 import type { Rng } from './rng'
 import { clamp, round1, shuffle } from './rng'
 import type { Position } from './sample'
@@ -111,7 +111,8 @@ export function aiFinance(team: SimTeam, division: Level, position: number): { i
     STAFF_COST_BY_DIVISION[division] +
     INVESTMENTS.academy.costs[academy] +
     INVESTMENTS.stadium.costs[stadium] +
-    Math.max(0, (team.budget ?? 0) - SURPLUS_FROM) * SURPLUS_RATE
+    // los gigantes conservan su fortuna inicial: solo se les drena lo que pase de ella
+    Math.max(0, (team.budget ?? 0) - (team.tier === 'elite' ? START.profiles.elite.budget : SURPLUS_FROM)) * SURPLUS_RATE
   return { income, expenses }
 }
 
@@ -270,7 +271,11 @@ export function aiTransferWindow(input: SimTeam[], rng: Rng, o: WindowOptions): 
   const payroll = (t: SimTeam) => t.squad.reduce((sum, p) => sum + playerSalary(p), 0)
   const wageCap = new Map<number, number>()
   if (o.divisionOf) {
-    for (const t of teams) wageCap.set(t.id, aiFinance(t, o.divisionOf[t.id] ?? 1, 10).income * AI_MARKET.wageShare)
+    // Un gigante con la caja llena (100 M o más) aguanta un 30 % más de sueldos: no se ve obligado a vender tan pronto a sus estrellas
+    for (const t of teams) {
+      const rich = t.tier === 'elite' && (t.budget ?? 0) >= 100_000_000
+      wageCap.set(t.id, aiFinance(t, o.divisionOf[t.id] ?? 1, 10).income * AI_MARKET.wageShare * (rich ? 1.3 : 1))
+    }
   }
   const stressed = new Set<number>()
   const restress = (t: SimTeam) => {

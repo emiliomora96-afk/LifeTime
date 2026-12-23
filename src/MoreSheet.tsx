@@ -47,6 +47,7 @@ export default function MoreSheet({ open, onClose, onSelect, onReset, onMenu }: 
               <button
                 type="button"
                 className="sheet-link"
+                data-tour={'mas-' + l.id}
                 onClick={() => {
                   onSelect(l.id)
                   onClose()

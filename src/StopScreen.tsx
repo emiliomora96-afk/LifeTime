@@ -1,3 +1,5 @@
+import AvisosAsistente from './AvisosAsistente'
+import Pestanas from './Pestanas'
 import { useState } from 'react'
 import type { Club } from './types'
 import { BASE_STOPS, EVENT_STOPS, ROUNDS_PER_SEASON, TOTAL_SEASONS } from './config'
@@ -23,11 +25,12 @@ import { COPA, SUPERCOPA, userCopaRecord, userSupercopaRecord } from './domestic
 import { europeFinalIncome } from './euroIncome'
 import { CupSeasonLines, CupTrophyShow, DomesticSummaryCard, seasonTrophies } from './DomesticCups'
 import TrophyImg from './TrophyImg'
-import NoticePlayer from './NoticePlayer'
 import { BalonDeOroGala } from './BalonDeOroCard'
 import BalonRaceCard from './BalonRaceCard'
 import MiniBoard from './MiniBoard'
 import ActionBar from './ActionBar'
+import GrandesScreen from './GrandesScreen'
+import { GRANDE_EVENT } from './grandes'
 import ErrorBoundary from './ErrorBoundary'
 import BidsNegotiation, { bidContractTotal, fmtM } from './BidsNegotiation'
 
@@ -69,15 +72,22 @@ interface Props {
   onContinue: () => void
   onTactic: (tactic: Tactic) => void
   onGoTo?: (id: SectionId) => void
+  onGame?: (game: GameState) => void // partidos grandes: guarda lo que se va jugando
 }
 
-export default function StopScreen({ club, game, onAnswer, onContinue, onTactic, onGoTo }: Props) {
+export default function StopScreen({ club, game, onAnswer, onContinue, onTactic, onGoTo, onGame }: Props) {
   const [, setCelebrated] = useState(0) // solo fuerza el repintado cuando termina la animación
+  const [avisoId, setAvisoId] = useState<string | null>(null)
   const [negId, setNegId] = useState<string | null>(null) // aviso cuyo menú de negociación está abierto
   const baseIndex = BASE_STOPS.findIndex((s) => s.id === game.baseStop)
   const base = BASE_STOPS[baseIndex] ?? BASE_STOPS[0]
   const event = game.eventId ? EVENT_STOPS.find((e) => e.id === game.eventId) : undefined
   const nextBase = BASE_STOPS[baseIndex + 1]
+
+  // Partido grande (liga, Copa o Supercopa): previa, plan, descanso y resultado
+  if (game.eventId === GRANDE_EVENT && onGame) {
+    return <GrandesScreen club={club} game={game} onGame={onGame} onContinue={onContinue} />
+  }
 
   // Lifetime Champions League, parada de inicio: la fase de liga completa (solo si tu club participa)
   const cl = game.champions && game.champions.season === game.season ? game.champions : null
@@ -197,36 +207,32 @@ export default function StopScreen({ club, game, onAnswer, onContinue, onTactic,
 
   const continueLabel = event ? 'Continuar' : nextBase ? `Simular jornadas ${game.round + 1}–${nextBase.round}` : 'Cerrar la temporada'
 
-  return (
-    <div className="page">
-      <PageHead
-        icon={event ? event.icon : '🚩'}
-        title={`${event ? event.name : base.name} · Temporada ${game.season}`}
-        subtitle={event ? event.intro : `${base.when} · ${base.actions}`}
-      />
+  const sinResolver = game.notices.filter((n) => game.answers[n.id] === undefined)
+  const porHacer = sinResolver.length > 0
+  const accionesLabel = `Acciones a tomar (${sinResolver.length})`
+  // Primero se resuelven las acciones; con todo resuelto, el mismo botón simula
+  const avanzar = () => (porHacer ? setAvisoId(sinResolver[0].id) : onContinue())
 
-      <div className="badges">
-        <span className="badge">{event ? 'Parada por evento' : 'Parada base'}</span>
-        <span className="badge">
-          Jornada {game.round} / {ROUNDS_PER_SEASON}
-        </span>
-        <span className="badge">{game.league.userDivision}.ª división</span>
-        {!event && <span className="badge">Duración objetivo: {base.duration}</span>}
-      </div>
-
-      {!event && !isClosing && !game.finished && (
-        <ErrorBoundary name="la pizarra" fallback={null}>
-          <MiniBoard club={club} league={game.league} onOpenTable={() => onGoTo?.('tabla')} />
-        </ErrorBoundary>
-      )}
-
-      {/* El top 10 de candidatos al Balón de Oro, desde la primera parada (verano) y a mitad de temporada (invierno) */}
-      {!event && !game.finished && (base.id === 'verano' || base.id === 'invierno') && (
-        <ErrorBoundary name="la carrera por el Balón de Oro" fallback={null}>
-          <BalonRaceCard game={game} club={club} />
-        </ErrorBoundary>
-      )}
-
+  const avisos = (
+    <AvisosAsistente
+      key={`${game.season}-${game.baseStop}-${game.eventId}`}
+      leagueId={club.leagueId}
+      notices={game.notices}
+      answers={game.answers}
+      notes={game.notes ?? {}}
+      squad={getUserSquad(game.league)}
+      budget={club.budget}
+      playerOf={(n) => noticePlayerOf(n, getUserSquad(game.league))}
+      onAnswer={onAnswer}
+      onNegotiate={setNegId}
+      abierto={avisoId}
+      onAbrir={setAvisoId}
+      simularLabel={continueLabel}
+      onSimular={onContinue}
+    />
+  )
+  const resumen = (
+    <>
       {game.finished && (
         <div className="card">
           <h2>Carrera completada</h2>
@@ -367,90 +373,10 @@ export default function StopScreen({ club, game, onAnswer, onContinue, onTactic,
         </div>
       )}
 
-      <h2 className="section-title">Avisos</h2>
-      {game.notices.length === 0 ? (
-        <div className="card">
-          <p>Sin novedades en este tramo.</p>
-        </div>
-      ) : (
-        <div className="cards-grid">
-          {game.notices.map((notice) => {
-            const chosenId = game.answers[notice.id]
-            const locked = chosenId !== undefined
-            return (
-              <div className="card decision" key={notice.id}>
-                <div className="notice-head">
-                  <h3>
-                    {notice.icon} {notice.title}
-                  </h3>
-                  <span className={'tag ' + (notice.required ? 'req' : 'opt')}>
-                    {notice.required ? 'Requiere decisión' : 'Opcional'}
-                  </span>
-                </div>
-                {(() => {
-                  const who = noticePlayerOf(notice, getUserSquad(game.league))
-                  return who ? <NoticePlayer player={who} /> : null
-                })()}
-                <p>{notice.text}</p>
-                {notice.bids && notice.bids.length > 0 && (
-                  <div className="bids">
-                    <strong className="bids-title">⭐ Clubes grandes que lo quieren</strong>
-                    <ul className="plain-list">
-                      {notice.bids.map((b) => (
-                        <li key={b.club}>
-                          <span>
-                            {leagueDef(b.leagueId).flag} {b.club} <small className="hint">categoría {tierLabel(b.tier)}</small>
-                          </span>
-                          <strong>
-                            {b.fee !== undefined
-                              ? `Traspaso ${formatMoney(b.fee)}`
-                              : `Prima ${formatMoney(b.bonus ?? 0)} · ${formatMoney(b.salary ?? 0)}/año`}
-                            {b.years ? <small className="hint bids-years"> · {b.years} años{b.fee === undefined ? ` · ${fmtM(bidContractTotal(b))} en total` : ''}</small> : null}
-                          </strong>
-                        </li>
-                      ))}
-                    </ul>
-                    {!locked && (
-                      <button type="button" className="btn inline bn-open" onClick={() => setNegId(notice.id)}>
-                        🤝 Negociar
-                      </button>
-                    )}
-                  </div>
-                )}
-                <div className="options">
-                  {notice.options.map((opt) => {
-                    const cost = opt.budget ?? 0
-                    const noFunds = cost < 0 && club.budget + cost < 0
-                    const chosen = chosenId === opt.id
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        className={'option' + (chosen ? ' chosen' : '')}
-                        disabled={locked || noFunds}
-                        onClick={() => onAnswer(notice, opt)}
-                      >
-                        <div className="option-head">
-                          <strong>{opt.label}</strong>
-                          {cost !== 0 && (
-                            <span className={'cost ' + (cost > 0 ? 'up' : 'down')}>
-                              {cost > 0 ? '+' : '−'}
-                              {formatMoney(Math.abs(cost))}
-                            </span>
-                          )}
-                        </div>
-                        {opt.detail && <span className="hint">{opt.detail}</span>}
-                        {noFunds && !locked && <span className="hint">Presupuesto insuficiente</span>}
-                      </button>
-                    )
-                  })}
-                </div>
-                {locked && <p className="hint">{game.notes?.[notice.id] ?? 'Decisión tomada.'}</p>}
-              </div>
-            )
-          })}
-        </div>
-      )}
+    </>
+  )
+  const cierre = (
+    <>
 
       {SHOW_TACTIC && !event && (base.id === 'verano' || base.id === 'invierno') && (
         <TacticPanel tactic={game.tactic} onChange={onTactic} />
@@ -486,34 +412,75 @@ export default function StopScreen({ club, game, onAnswer, onContinue, onTactic,
         </div>
       )}
 
-      <div className="card continue-card">
-        <div>
-          <strong>
-            {game.notices.length === 0
-              ? 'Todo en orden'
-              : `Avisos respondidos: ${Object.keys(game.answers).length} de ${game.notices.length}`}
-          </strong>
-          <p className="hint">{hint}</p>
-        </div>
-        <button
-          type="button"
-          className="btn inline only-desktop"
-          disabled={game.finished || pendingRequired > 0}
-          onClick={onContinue}
-        >
-          Continuar →
-        </button>
-      </div>
+    </>
+  )
+  const hayResumen = isClosing || !!lastSeason || !!euroNow || (base.id === 'invierno' && !!cl && !!clUser(cl))
+  const pestanas = [
+    ...(isClosing ? [] : [{ id: 'tabla', label: 'Posiciones', node: (
+      <ErrorBoundary name="la pizarra" fallback={null}>
+        <MiniBoard club={club} league={game.league} onOpenTable={() => onGoTo?.('tabla')} />
+      </ErrorBoundary>
+    ) }]),
+    ...(base.id === 'verano' || base.id === 'invierno' ? [{ id: 'balon', label: 'Balón de Oro', node: (
+      <ErrorBoundary name="la carrera por el Balón de Oro" fallback={null}>
+        <BalonRaceCard game={game} club={club} />
+      </ErrorBoundary>
+    ) }] : []),
+    ...(hayResumen ? [{ id: 'resumen', label: 'Resumen', node: <>{resumen}{cierre}</> }] : []),
+  ]
+
+  return (
+    <div className="page">
+      <PageHead
+        icon={event ? event.icon : '🚩'}
+        title={`${event ? event.name : base.name} · Temporada ${game.season}`}
+        subtitle={event ? event.intro : `${base.when} · Jornada ${game.round} de ${ROUNDS_PER_SEASON}`}
+      />
+
+      {!event && !game.finished ? (
+        <>
+          <Pestanas key={`${game.season}-${base.id}`} barra={avisos} items={pestanas} />
+          <button type="button" className="btn inline only-desktop" disabled={game.finished} onClick={avanzar}>
+            {porHacer ? accionesLabel : continueLabel}
+          </button>
+        </>
+      ) : (
+        <>
+          {resumen}
+          {avisos}
+          {cierre}
+          <div className="card continue-card">
+            <div>
+              <strong>
+                {game.notices.length === 0
+                  ? 'Todo en orden'
+                  : `Avisos respondidos: ${Object.keys(game.answers).length} de ${game.notices.length}`}
+              </strong>
+              <p className="hint">{hint}</p>
+            </div>
+            <button
+              type="button"
+              className="btn inline only-desktop"
+              disabled={game.finished}
+              onClick={avanzar}
+            >
+              {porHacer ? accionesLabel : continueLabel}
+            </button>
+          </div>
+        </>
+      )}
+
       {(() => {
         const open = negId ? game.notices.find((n) => n.id === negId) : undefined
         if (!open || game.answers[open.id] !== undefined) return null
         return <BidsNegotiation club={club} game={game} notice={open} onAnswer={onAnswer} onClose={() => setNegId(null)} />
       })()}
       <ActionBar
-        label={game.finished ? 'Carrera completada' : pendingRequired > 0 ? `Faltan ${pendingRequired} decisión${pendingRequired === 1 ? '' : 'es'}` : continueLabel}
-        note={pendingRequired > 0 ? 'Responde los avisos obligatorios para seguir.' : undefined}
-        disabled={game.finished || pendingRequired > 0}
-        onClick={onContinue}
+        label={game.finished ? 'Carrera completada' : porHacer ? accionesLabel : continueLabel}
+        note={porHacer && !game.finished ? 'Resuélvelas y luego se simula.' : undefined}
+        icon={porHacer ? '📋' : '▶'}
+        disabled={game.finished}
+        onClick={avanzar}
       />
     </div>
   )

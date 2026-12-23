@@ -33,6 +33,8 @@ import { MAX_SQUAD } from './squads'
 import type { Tactic } from './engine'
 import { seasonExpenses, seasonIncome, total } from './finance'
 import { europeFinalIncome } from './euroIncome'
+import { Presentacion, Tutorial } from './VistaTutorial'
+import { guardarTutorial, leerTutorial } from './pasosTutorial'
 
 function loadClub(): Club | null {
   try {
@@ -62,6 +64,16 @@ export default function App({ onExitToMenu }: { onExitToMenu?: () => void }) {
   const [game, setGame] = useState<GameState>(() => loadGame(isLeagueId(clubLeague) ? clubLeague : undefined))
   const [section, setSection] = useState<SectionId>('inicio')
   const [moreOpen, setMoreOpen] = useState(false)
+  const [tutorial, setTutorial] = useState<number | null>(leerTutorial)
+
+  function cambiarTutorial(paso: number | null) {
+    guardarTutorial(paso)
+    setTutorial(paso)
+    if (paso === null) {
+      setSection('inicio')
+      setMoreOpen(false)
+    }
+  }
 
   // Autoguardado: partida y club se guardan juntos después de cada cambio
   useEffect(() => {
@@ -84,6 +96,7 @@ export default function App({ onExitToMenu }: { onExitToMenu?: () => void }) {
     persistClub(newClub)
     setGame(initialGame(undefined, isLeagueId(newClub.leagueId) ? newClub.leagueId : DEFAULT_LEAGUE))
     setClub(newClub)
+    cambiarTutorial(-1) // primero se presenta el asistente
   }
 
   function handleReset() {
@@ -95,12 +108,14 @@ export default function App({ onExitToMenu }: { onExitToMenu?: () => void }) {
     }
     setGame(initialGame())
     setSection('inicio')
+    cambiarTutorial(null)
     setClub(null)
   }
 
   function handleImport(importedClub: Club, importedGame: GameState) {
     persistClub(importedClub)
     saveGame(importedGame)
+    cambiarTutorial(null)
     setClub(importedClub)
     setGame(importedGame)
     setSection('inicio')
@@ -125,6 +140,13 @@ export default function App({ onExitToMenu }: { onExitToMenu?: () => void }) {
     let league = game.league
     if (accepted && option.addPlayer) league = addUserPlayer(league, option.addPlayer)
     if (accepted && option.removePlayerId) league = removeUserPlayer(league, option.removePlayerId)
+    // Lesión: el suplente elegido (o el mejor, si decide el entrenador) entra de titular por el lesionado
+    if (notice.kind === 'lesion') {
+      const squad = getUserSquad(league)
+      const lesionado = squad.find((p) => p.id === notice.player?.id || notice.id.endsWith('-' + p.id))
+      const elegido = option.id === 'auto' ? notice.options.find((o) => o.id.startsWith('sub-'))?.id : option.id
+      if (lesionado && elegido) league = swapUserStarters(league, lesionado.id, elegido.replace('sub-', ''))
+    }
     let leaving = game.leaving
     const leaver = accepted ? option.leaveAtEndId : option.failLeaveId
     if (leaver && !leaving.includes(leaver)) leaving = [...leaving, leaver]
@@ -282,11 +304,15 @@ export default function App({ onExitToMenu }: { onExitToMenu?: () => void }) {
       if (prize > 0) updateBudget(club, prize)
     }
     // La táctica está oculta por ahora: siempre se juega 'equilibrada'
-    setGame(advance(game.tactic === 'equilibrada' ? game : { ...game, tactic: 'equilibrada' }))
+    // grandes: la liga y las copas se detienen en los partidos grandes de tu club (previa, plan y resultado)
+    setGame(advance(game.tactic === 'equilibrada' ? game : { ...game, tactic: 'equilibrada' }, Math.random, { grandes: true }))
     window.scrollTo(0, 0)
   }
 
   if (!club) return <CreateClub onCreate={handleCreate} onBack={onExitToMenu} />
+
+  const liga = isLeagueId(club.leagueId) ? club.leagueId : DEFAULT_LEAGUE
+  if (tutorial === -1) return <Presentacion liga={liga} club={club.name} onStart={() => cambiarTutorial(0)} />
 
   const pendingNotices = game.notices.filter((n) => game.answers[n.id] === undefined).length
 
@@ -303,6 +329,7 @@ export default function App({ onExitToMenu }: { onExitToMenu?: () => void }) {
             onContinue={handleContinue}
             onTactic={handleTactic}
             onGoTo={handleSelect}
+            onGame={setGame}
           />
         )
       case 'equipo':
@@ -358,6 +385,7 @@ export default function App({ onExitToMenu }: { onExitToMenu?: () => void }) {
       )}
       <MobileNav current={section} onSelect={handleSelect} />
       <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} onSelect={handleSelect} onReset={handleReset} onMenu={onExitToMenu} />
+      {tutorial !== null && <Tutorial liga={liga} paso={tutorial} seccion={section} onStep={cambiarTutorial} onIr={handleSelect} />}
     </div>
     </ClubKitProvider>
   )

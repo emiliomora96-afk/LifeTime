@@ -27,8 +27,8 @@ function collect(seed: number) {
 describe('Clubes grandes que pujan en los avisos de contrato y de salida', () => {
   const { found } = collect(12345)
 
-  it('la carrera dura 100 temporadas', () => {
-    expect(TOTAL_SEASONS).toBe(100)
+  it('la carrera dura 50 temporadas', () => {
+    expect(TOTAL_SEASONS).toBe(50)
   })
 
   it('un contrato que termina muestra las pujas con prima y sueldo, y las opciones cuestan dinero con riesgo', () => {

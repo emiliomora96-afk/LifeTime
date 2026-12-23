@@ -38,6 +38,7 @@ export default function MobileNav({ current, onSelect }: Props) {
             key={it.id}
             type="button"
             className={'mnav-item' + (active ? ' active' : '')}
+            data-tour={'nav-' + it.go}
             aria-current={active ? 'page' : undefined}
             onClick={() => onSelect(it.go)}
           >

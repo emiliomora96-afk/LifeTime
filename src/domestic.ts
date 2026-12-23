@@ -89,6 +89,8 @@ export interface CupTie {
   pk?: [number, number] // penaltis: local, visitante
   neutral?: boolean
   winner: string
+  leg?: 1 | 2 // semifinal de ida y vuelta de un partido grande (solo si la juegas tú)
+  agg?: [number, number] // global de la eliminatoria, en el orden local/visitante de la ida (solo en la vuelta)
 }
 
 export interface CupTournament {
@@ -129,9 +131,9 @@ const BASE_GOALS = 1.3
 const HOME_FACTOR = 1.15
 const AWAY_FACTOR = 0.9
 const STRENGTH_SENSITIVITY = 0.045
-const EXTRA_TIME_SHARE = 0.33 // la prórroga es un tercio de partido
+export const EXTRA_TIME_SHARE = 0.33 // la prórroga es un tercio de partido
 
-function shootout(pHome: number, rng: Rng): [number, number] {
+export function shootout(pHome: number, rng: Rng): [number, number] {
   const convert = (p: number) => clamp(0.75 + (p - 0.5), 0.6, 0.9)
   const ch = convert(pHome)
   const ca = convert(1 - pHome)
@@ -215,6 +217,28 @@ function entrantId(teamId: number): string {
   return teamId === USER_ID ? 'user' : `t${teamId}`
 }
 
+/* ---------- Partidos grandes: el club del jugador juega sus semifinales y finales ---------- */
+// Las copas se sortean y se juegan igual que siempre; si tu club llega a una semifinal o final, un gancho puede
+// sustituir ese partido por el que jugaste tú. Todo lo que depende de él (la final, la Supercopa) se recalcula.
+export type CupStageKey = 'copa-sf' | 'copa-final' | 'super-sf' | 'super-final'
+export interface CupHooks {
+  intercept?: (stage: CupStageKey, home: CupEntrant, away: CupEntrant, simulated: CupTie) => CupTie[] | null
+}
+
+function settle(
+  hooks: CupHooks | undefined,
+  stage: CupStageKey | null,
+  home: CupEntrant,
+  away: CupEntrant,
+  tie: CupTie,
+  ties: CupTie[],
+): CupEntrant {
+  const replaced = stage && (home.user || away.user) && hooks?.intercept ? hooks.intercept(stage, home, away, tie) : null
+  const used = replaced ?? [tie]
+  ties.push(...used)
+  return used[used.length - 1].winner === home.id ? home : away
+}
+
 /* ---------- Copa del Rey ---------- */
 // El club de menor categoría juega en casa; entre iguales, el sorteo decide
 function orderHome(a: CupEntrant, b: CupEntrant, rng: Rng): [CupEntrant, CupEntrant] {
@@ -237,7 +261,7 @@ function firstRoundPairs(field: CupEntrant[], rng: Rng): [CupEntrant, CupEntrant
   return [...pairs, ...pairUp(others.slice(top.length), rng)]
 }
 
-export function playCopa(league: LeagueState, rng: Rng, def: LeagueDef = activeLeague()): CupTournament {
+export function playCopa(league: LeagueState, rng: Rng, def: LeagueDef = activeLeague(), hooks?: CupHooks): CupTournament {
   const field: CupEntrant[] = [
     ...league.divisions[1].teams.map((t) => teamEntrant(t, 1)),
     ...league.divisions[2].teams.map((t) => teamEntrant(t, 2)),
@@ -252,8 +276,8 @@ export function playCopa(league: LeagueState, rng: Rng, def: LeagueDef = activeL
     alive = pairs.map(([x, y]) => {
       const [home, away] = neutral ? [x, y] : orderHome(x, y, rng)
       const tie = playTie(home, away, round.id, neutral, rng)
-      ties.push(tie)
-      return tie.winner === home.id ? home : away
+      const stage: CupStageKey | null = round.id === 'sf' ? 'copa-sf' : round.id === 'final' ? 'copa-final' : null
+      return settle(hooks, stage, home, away, tie, ties)
     })
   })
 
@@ -272,12 +296,18 @@ export function playCopa(league: LeagueState, rng: Rng, def: LeagueDef = activeL
 // Semifinales: campeón de Liga contra finalista de Copa, y campeón de Copa contra subcampeón de Liga. Todo en campo neutral.
 // Inglaterra, Italia, Alemania y Francia: un solo partido entre el campeón de Liga y el campeón de Copa.
 // Si es el mismo club (doblete), su rival es el subcampeón de Liga (o el finalista de Copa en Italia).
-export function playSupercopa(league: LeagueState, copa: CupTournament, rng: Rng, def: LeagueDef = activeLeague()): SupercopaTournament {
+export function playSupercopa(
+  league: LeagueState,
+  copa: CupTournament,
+  rng: Rng,
+  def: LeagueDef = activeLeague(),
+  hooks?: CupHooks,
+): SupercopaTournament {
   const byId = entrantMap(copa)
   const table = computeTable(league.divisions[1]).map((r) => entrantId(r.id))
   const get = (id: string): CupEntrant => byId.get(id) as CupEntrant
 
-  if (def.superFormat === 'two') return playSupercopaTwo(def, table, copa, get, rng)
+  if (def.superFormat === 'two') return playSupercopaTwo(def, table, copa, get, rng, hooks)
 
   // [rol, club, motivo]: el orden es el de prioridad para repartir las plazas repetidas
   const roles: { slot: number; id: string; reason: string }[] = [
@@ -312,11 +342,11 @@ export function playSupercopa(league: LeagueState, copa: CupTournament, rng: Rng
   ]
   const finalists = semis.map(([a, b]) => {
     const tie = playTie(a, b, 'sf', true, rng)
-    ties.push(tie)
-    return tie.winner === a.id ? a : b
+    return settle(hooks, 'super-sf', a, b, tie, ties)
   })
-  const final = playTie(finalists[0], finalists[1], 'final', true, rng)
-  ties.push(final)
+  const final0 = playTie(finalists[0], finalists[1], 'final', true, rng)
+  settle(hooks, 'super-final', finalists[0], finalists[1], final0, ties)
+  const final = ties[ties.length - 1]
 
   return {
     entrants,
@@ -334,6 +364,7 @@ function playSupercopaTwo(
   copa: CupTournament,
   get: (id: string) => CupEntrant,
   rng: Rng,
+  hooks?: CupHooks,
 ): SupercopaTournament {
   const leagueChampion = table[0]
   const double = copa.champion === leagueChampion
@@ -353,10 +384,13 @@ function playSupercopaTwo(
   const other = get(rival)
   // Alemania: juega en casa el campeón de Copa (o el subcampeón si hubo doblete). En los demás países, campo neutral
   const [home, away] = def.superHostsCupWinner ? [other, champion] : [champion, other]
-  const final = playTie(home, away, 'final', !def.superHostsCupWinner, rng)
+  const final0 = playTie(home, away, 'final', !def.superHostsCupWinner, rng)
+  const ties: CupTie[] = []
+  settle(hooks, 'super-final', home, away, final0, ties)
+  const final = ties[0]
   return {
     entrants: [champion, other],
-    ties: [final],
+    ties,
     champion: final.winner,
     finalist: final.winner === final.home ? final.away : final.home,
     reasons,
@@ -370,6 +404,7 @@ function attachScorers(ties: CupTie[], league: LeagueState, rng: Rng): void {
   const teams = new Map<string, SimTeam>()
   for (const t of [...league.divisions[1].teams, ...league.divisions[2].teams]) teams.set(entrantId(t.id), t)
   for (const tie of ties) {
+    if (tie.goals) continue // partido grande jugado por ti: ya trae sus goleadores
     const goals: CupGoal[] = []
     const sides: [string, number, number | undefined, 0 | 1][] = [
       [tie.home, tie.hg, tie.reg?.[0], 0],
@@ -389,10 +424,16 @@ function attachScorers(ties: CupTie[], league: LeagueState, rng: Rng): void {
 }
 
 /* ---------- Temporada completa ---------- */
-export function playDomesticSeason(league: LeagueState, seed: number, season: number, def: LeagueDef = activeLeague()): DomesticSeason {
+export function playDomesticSeason(
+  league: LeagueState,
+  seed: number,
+  season: number,
+  def: LeagueDef = activeLeague(),
+  hooks?: CupHooks,
+): DomesticSeason {
   const rng = createRng(seed)
-  const copa = playCopa(league, rng, def)
-  const supercopa = playSupercopa(league, copa, rng, def)
+  const copa = playCopa(league, rng, def, hooks)
+  const supercopa = playSupercopa(league, copa, rng, def, hooks)
   const scorersRng = createRng(mixSeed(seed, season, 6161))
   attachScorers(copa.ties, league, scorersRng)
   attachScorers(supercopa.ties, league, scorersRng)
@@ -400,6 +441,58 @@ export function playDomesticSeason(league: LeagueState, seed: number, season: nu
 }
 
 /* ---------- Lo que logró tu club ---------- */
+// Los partidos de copa que juega el jugador, por etapa. La semifinal de Copa es de ida y vuelta.
+export type CupDoneKey = 'copa-sf-1' | 'copa-sf-2' | 'copa-final' | 'super-sf' | 'super-final'
+export type CupDone = Partial<Record<CupDoneKey, CupTie>>
+
+export interface CupPending {
+  stage: CupDoneKey
+  home: CupEntrant
+  away: CupEntrant
+  neutral: boolean
+  first?: CupTie // la ida, cuando toca la vuelta
+}
+
+class PendingSignal {
+  constructor(readonly pending: CupPending) {}
+}
+
+// Calcula las copas con los partidos que el jugador ya jugó. Si falta el siguiente, lo devuelve como pendiente.
+// Si el club del jugador no llega a ninguna semifinal ni final, sale exactamente lo mismo que playDomesticSeason.
+export function resolveCups(
+  league: LeagueState,
+  seed: number,
+  season: number,
+  def: LeagueDef,
+  done: CupDone,
+): { domestic: DomesticSeason; pending: null } | { domestic: null; pending: CupPending } {
+  const hooks: CupHooks = {
+    intercept: (stage, home, away, simulated) => {
+      const neutral = simulated.neutral === true
+      const need = (key: CupDoneKey, h: CupEntrant, a: CupEntrant, n: boolean, first?: CupTie): never => {
+        throw new PendingSignal({ stage: key, home: h, away: a, neutral: n, first })
+      }
+      if (stage === 'copa-sf') {
+        const l1 = done['copa-sf-1']
+        const l2 = done['copa-sf-2']
+        if (!l1) return need('copa-sf-1', home, away, false)
+        if (!l2) return need('copa-sf-2', away, home, false, l1)
+        return [l1, l2]
+      }
+      const key: CupDoneKey = stage
+      const t = done[key]
+      if (!t) return need(key, home, away, neutral)
+      return [t]
+    },
+  }
+  try {
+    return { domestic: playDomesticSeason(league, seed, season, def, hooks), pending: null }
+  } catch (e) {
+    if (e instanceof PendingSignal) return { domestic: null, pending: e.pending }
+    throw e
+  }
+}
+
 export function userTies(t: CupTournament): CupTie[] {
   return t.ties.filter((x) => x.home === 'user' || x.away === 'user')
 }

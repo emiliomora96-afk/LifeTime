@@ -11,6 +11,11 @@ export const CANVAS = 1024;
 /** Carpeta pública donde viven las imágenes (Vite sirve /public en la raíz o en la subcarpeta de tu publicación, vía BASE_URL). */
 export const ASSET_BASE = `${import.meta.env.BASE_URL}portraits`;
 
+/** URL de una imagen de retrato. `path` es relativo a portraits, p. ej. 'base/tono1.png'. Vive en la carpeta public de la raíz del proyecto. */
+export function portraitUrl(path: string): string {
+  return `${ASSET_BASE}/${path}`;
+}
+
 /**
  * Cuántas variantes tienes de cada capa.
  * Al añadir una imagen nueva (ej. ojos_04.png) sube el número aquí. Nada más.

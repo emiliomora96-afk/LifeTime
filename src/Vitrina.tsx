@@ -5,6 +5,7 @@ import { europeInfo } from './europe'
 import { COPA, SUPERCOPA } from './domestic'
 import { activeLeague } from './activeLeague'
 import { BALON } from './balonDeOro'
+import { championsMilestone } from './championsRivals'
 import TrophyImg from './TrophyImg'
 import { aspectOf } from './trophyAspect'
 import type { TrophyId } from './trophyAspect'
@@ -172,6 +173,7 @@ function SlotView({ slot, shelfRows }: { slot: Slot; shelfRows: number }) {
 export default function Vitrina({ legacy }: { legacy: Legacy }) {
   const shelves = buildShelves(legacy)
   const rowsOfShelf = (shelf: Shelf) => Math.max(1, ...shelf.slots.map((sl) => rowsFor(sl.count)))
+  const milestone = championsMilestone(legacy.euroTitles.champions ?? 0)
   return (
     <div className="vt-case">
       <div className="vt-glass">
@@ -185,6 +187,10 @@ export default function Vitrina({ legacy }: { legacy: Legacy }) {
             </div>
           </div>
         ))}
+      </div>
+      <div className="vt-milestone" role="status">
+        <strong>🏆 {milestone.headline}</strong>
+        <span>{milestone.next}</span>
       </div>
       <div className="vt-extra">
         <span>

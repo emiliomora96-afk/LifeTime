@@ -123,7 +123,7 @@ describe('Paso 10: los clubes de la IA viven como el tuyo', () => {
     for (const t of allTeams(l)) {
       if (t.id === USER_ID) continue
       expect(t.strength).toBeLessThan(95)
-      expect(t.budget ?? 0).toBeLessThan(600_000_000)
+      expect(t.budget ?? 0).toBeLessThan(t.tier === 'elite' ? 1_600_000_000 : 600_000_000)
       expect(t.budget ?? 0).toBeGreaterThanOrEqual(-6_000_000)
     }
   })
